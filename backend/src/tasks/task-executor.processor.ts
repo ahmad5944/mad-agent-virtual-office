@@ -30,7 +30,7 @@ export class TaskExecutorProcessor extends WorkerHost {
 
     const task = await this.prisma.task.findUnique({
       where: { id: job.data.taskId },
-      include: { project: true, events: { where: { type: "PLAN_READY" }, orderBy: { createdAt: "desc" }, take: 1 } },
+      include: { project: true, events: { where: { type: { in: ["PLAN_READY", "IMPLEMENTATION_REVISION_REQUESTED"] } }, orderBy: { createdAt: "desc" }, take: 10 } },
     });
     if (!task || task.status !== "IN_PROGRESS" || !task.worktreePath || !task.worktreeBranch) return;
 
@@ -46,7 +46,8 @@ export class TaskExecutorProcessor extends WorkerHost {
         throw new Error("Path worktree tidak cocok dengan lokasi yang diharapkan; eksekusi dihentikan.");
       }
 
-      const plan = task.events[0]?.message ?? "Belum ada rencana tersimpan.";
+      const plan = task.events.find((event) => event.type === "PLAN_READY")?.message ?? "Belum ada rencana tersimpan.";
+      const revisionNotes = task.events.filter((event) => event.type === "IMPLEMENTATION_REVISION_REQUESTED").map((event) => event.message);
       await this.prisma.taskEvent.create({
         data: { taskId: task.id, type: "IMPLEMENTATION_STARTED", message: `Kiki mulai bekerja di ${task.worktreeBranch} menggunakan sandbox Docker tanpa akses jaringan.` },
       });
@@ -69,6 +70,7 @@ export class TaskExecutorProcessor extends WorkerHost {
           "You are Kiki, a careful software developer working for Mad Virtual Intellegent.",
           "Inspect the repository and its instructions before editing. Work only inside /workspace/repo.",
           "Implement the user's brief and the approved work plan. Preserve existing patterns and avoid unrelated changes.",
+          "When review notes conflict, follow the newest note first.",
           "Do not commit, push, access credentials, or attempt network access. The Docker sandbox has networking disabled.",
           "Do not run test suites or alter tests unless the task explicitly requests testing. In your final response, return strict JSON with summary, changedFiles, verification, and followUps.",
           "If requirements are unclear or the repository cannot be changed safely, stop and explain this in followUps without inventing requirements.",
@@ -77,7 +79,7 @@ export class TaskExecutorProcessor extends WorkerHost {
         capabilities: Capabilities.default(),
         outputType: ImplementationReport,
       });
-      const result = await run(coder, `Project: ${task.project.name}\nTask brief:\n${task.brief}\n\nApproved work plan:\n${plan}\n\nImplement this task in the repository mounted at /workspace/repo. Do not commit or push. Do not run tests. Return the requested JSON report.`, {
+      const result = await run(coder, `Project: ${task.project.name}\nTask brief:\n${task.brief}\n\nApproved work plan:\n${plan}\n${revisionNotes.length ? `\nUser review notes from newest to oldest:\n${revisionNotes.map((note, index) => `${index + 1}. ${note}`).join("\n")}` : ""}\n\nImplement this task in the repository mounted at /workspace/repo. Apply the review notes to the existing changes. Do not commit or push. Do not run tests. Return the requested JSON report.`, {
         maxTurns: 30,
         sandbox: { client: new DockerSandboxClient({ image: process.env.AGENT_SANDBOX_IMAGE ?? "node:22-bookworm-slim", networkMode: "none" }) },
       });

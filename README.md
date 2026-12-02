@@ -29,8 +29,8 @@ The default `AI_MODE=demo` generates a sample plan without calling a model or in
 
 ## Repository preflight
 
-Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree. After a task plan is approved, use **Siapkan worktree terisolasi** in Tasks, then **Mulai implementasi dengan Kiki** to start a task branch under `.mad-agent/worktrees/<task-id>`. Kiki edits only that branch in a Docker sandbox with network access disabled. It does not commit or push; results remain in review until you inspect them.
+Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree. After a task plan is approved, use **Siapkan worktree terisolasi** in Tasks, then **Mulai implementasi dengan Kiki** to start a task branch under `.mad-agent/worktrees/<task-id>`. Kiki edits only that branch in a Docker sandbox with network access disabled. It does not commit or push; use **Terima hasil** to finish the task or add a review note with **Minta revisi** to send Kiki back to that branch.
 
 ## Current scope
 
-The app supports project selection/creation, task briefs, demo/OpenAI plan generation, plan approval, isolated worktree preparation, and opt-in Kiki implementation in Docker. Authentication, QA automation, change acceptance/revision controls, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.
+The app supports project selection/creation, task briefs, demo/OpenAI plan generation, plan approval, isolated worktree preparation, opt-in Kiki implementation in Docker, and human acceptance or revision requests. Automated QA, authentication, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.

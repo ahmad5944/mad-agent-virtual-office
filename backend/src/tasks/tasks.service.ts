@@ -27,7 +27,7 @@ export class TasksService {
       include: {
         project: { select: { id: true, name: true, repositoryUrl: true, repositoryPath: true } },
         assignedAgent: { select: { id: true, name: true, role: true } },
-        events: { orderBy: { createdAt: "desc" }, take: 5 },
+        events: { orderBy: { createdAt: "desc" }, take: 20 },
         approvals: { orderBy: { createdAt: "desc" }, take: 3 },
       },
     });
@@ -125,14 +125,18 @@ export class TasksService {
       throw new ServiceUnavailableException(`Docker atau image sandbox '${sandboxImage}' belum siap. Jalankan Docker, lalu docker pull ${sandboxImage}.`);
     }
 
-    await this.prisma.$transaction([
-      this.prisma.task.update({ where: { id: task.id }, data: { status: "IN_PROGRESS", assignedAgentId: "kiki" } }),
-      this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "WORKING" } }),
-      this.prisma.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUED", message: `Kiki masuk antrean untuk branch ${task.worktreeBranch}. Perubahan tetap di worktree dan tidak akan di-commit atau di-push otomatis.` } }),
-    ]);
+    await this.prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.task.updateMany({
+        where: { id: task.id, status: "APPROVED" },
+        data: { status: "IN_PROGRESS", assignedAgentId: "kiki" },
+      });
+      if (claimed.count !== 1) throw new ConflictException("Tugas sudah mulai diproses atau statusnya berubah.");
+      await transaction.agent.updateMany({ where: { id: "kiki" }, data: { status: "WORKING" } });
+      await transaction.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUED", message: `Kiki masuk antrean untuk branch ${task.worktreeBranch}. Perubahan tetap di worktree dan tidak akan di-commit atau di-push otomatis.` } });
+    });
     try {
       await this.implementationQueue.add("execute-task", { taskId: task.id }, {
-        jobId: `${task.id}-implementation`,
+        jobId: `${task.id}-implementation-${Date.now()}`,
         attempts: 1,
         removeOnComplete: { age: 86400, count: 500 },
         removeOnFail: { age: 604800 },
@@ -146,6 +150,36 @@ export class TasksService {
       throw new ServiceUnavailableException("Redis belum tersedia. Implementasi belum dapat dimulai.");
     }
     return { taskId: task.id, status: "IN_PROGRESS" as const };
+  }
+
+  async reviewImplementation(taskId: string, decision: "ACCEPT" | "REQUEST_CHANGES", note?: string) {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
+    });
+    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
+    if (task.status !== "REVIEW") throw new ConflictException("Tugas belum memiliki hasil implementasi untuk direview.");
+    if (decision === "REQUEST_CHANGES" && !note?.trim()) {
+      throw new BadRequestException("Tuliskan catatan perubahan yang perlu dilakukan.");
+    }
+
+    const accepted = decision === "ACCEPT";
+    await this.prisma.$transaction(async (transaction) => {
+      const reviewed = await transaction.task.updateMany({
+        where: { id: task.id, status: "REVIEW" },
+        data: { status: accepted ? "COMPLETED" : "APPROVED", assignedAgentId: null },
+      });
+      if (reviewed.count !== 1) throw new ConflictException("Status tugas berubah saat review. Segarkan daftar lalu coba kembali.");
+      await transaction.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
+      await transaction.taskEvent.create({
+        data: {
+          taskId: task.id,
+          type: accepted ? "IMPLEMENTATION_ACCEPTED" : "IMPLEMENTATION_REVISION_REQUESTED",
+          message: accepted ? "Ahmad menerima hasil implementasi Kiki." : note!.trim(),
+        },
+      });
+    });
+
+    return { taskId: task.id, status: accepted ? "COMPLETED" as const : "APPROVED" as const };
   }
 
   async prepareWorktree(taskId: string) {
