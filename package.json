@@ -1,0 +1,24 @@
+{
+  "name": "mad-virtual-intellegent",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["frontend", "backend"],
+  "scripts": {
+    "dev": "npm run dev --workspace @mad/frontend",
+    "dev:web": "npm run dev --workspace @mad/frontend",
+    "dev:api": "npm run start:dev --workspace @mad/backend",
+    "dev:all": "concurrently -k -n web,api \"npm run dev:web\" \"npm run dev:api\"",
+    "db:up": "docker compose up -d",
+    "db:generate": "npm run db:generate --workspace @mad/backend",
+    "db:migrate": "npm run db:migrate --workspace @mad/backend",
+    "db:seed": "npm run db:seed --workspace @mad/backend",
+    "build": "npm run build --workspace @mad/frontend && npm run build --workspace @mad/backend",
+    "build:web": "npm run build --workspace @mad/frontend",
+    "build:api": "npm run build --workspace @mad/backend",
+    "start": "npm run start --workspace @mad/frontend",
+    "lint": "npm run lint --workspace @mad/frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}

@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProjectStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  DRAFT
+  QUEUED
+  PLANNING
+  IN_PROGRESS
+  WAITING_APPROVAL
+  APPROVED
+  REVIEW
+  COMPLETED
+  BLOCKED
+  CANCELLED
+}
+
+enum AgentStatus {
+  AVAILABLE
+  WORKING
+  REVIEWING
+  IDLE
+  PAUSED
+}
+
+model Workspace {
+  id        String    @id @default(cuid())
+  slug      String    @unique
+  name      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  projects  Project[]
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  workspaceId String
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  description String        @default("")
+  repositoryUrl  String?
+  repositoryPath String?
+  status      ProjectStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  tasks       Task[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, status])
+}
+
+model Agent {
+  id        String      @id
+  name      String
+  role      String
+  status    AgentStatus @default(AVAILABLE)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  tasks     Task[]
+}
+
+model Task {
+  id             String      @id @default(cuid())
+  projectId      String
+  project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignedAgentId String?
+  assignedAgent  Agent?      @relation(fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  title          String
+  brief          String      @db.Text
+  status         TaskStatus  @default(DRAFT)
+  priority       Int         @default(3)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  events         TaskEvent[]
+  deliverables   Deliverable[]
+  approvals      Approval[]
+
+  @@index([projectId, status, createdAt])
+  @@index([assignedAgentId, status])
+}
+
+model TaskEvent {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  type      String
+  message   String   @db.Text
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model Deliverable {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  name      String
+  kind      String
+  uri       String?
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model Approval {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  action    String
+  status    String   @default("PENDING")
+  note      String?  @db.Text
+  createdAt DateTime @default(now())
+  decidedAt DateTime?
+
+  @@index([taskId, status])
+}
