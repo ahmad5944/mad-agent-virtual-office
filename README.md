@@ -29,8 +29,8 @@ The default `AI_MODE=demo` generates a sample plan without calling a model or in
 
 ## Repository preflight
 
-Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree.
+Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree. After a task plan is approved, use **Siapkan worktree terisolasi** in Tasks to create a task branch under `.mad-agent/worktrees/<task-id>`; the app records its path and branch. This only prepares the workspace. An AI developer agent does not yet edit or commit code.
 
 ## Current scope
 
-The app supports project selection/creation, task briefs, demo/OpenAI plan generation, and plan approval. Code execution by Developer agents, authentication, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.
+The app supports project selection/creation, task briefs, demo/OpenAI plan generation, plan approval, and isolated Git worktree preparation. Code execution by Developer agents, authentication, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.

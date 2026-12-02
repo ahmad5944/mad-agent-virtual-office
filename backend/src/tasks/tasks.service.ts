@@ -1,13 +1,21 @@
 import { InjectQueue } from "@nestjs/bullmq";
-import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { execFile as execFileCallback } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 import { Queue } from "bullmq";
+import { ProjectsService } from "../projects/projects.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateTaskDto } from "./create-task.dto.js";
+
+const execFile = promisify(execFileCallback);
 
 @Injectable()
 export class TasksService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly projects: ProjectsService,
     @InjectQueue("agent-runs") private readonly agentQueue: Queue,
   ) {}
 
@@ -16,7 +24,7 @@ export class TasksService {
       orderBy: { createdAt: "desc" },
       take: 50,
       include: {
-        project: { select: { id: true, name: true } },
+        project: { select: { id: true, name: true, repositoryUrl: true, repositoryPath: true } },
         assignedAgent: { select: { id: true, name: true, role: true } },
         events: { orderBy: { createdAt: "desc" }, take: 5 },
         approvals: { orderBy: { createdAt: "desc" }, take: 3 },
@@ -47,7 +55,7 @@ export class TasksService {
         status: "QUEUED",
         events: { create: { type: "TASK_RECEIVED", message: "Brief diterima dan disimpan." } },
       },
-      include: { project: { select: { id: true, name: true } } },
+      include: { project: { select: { id: true, name: true, repositoryUrl: true, repositoryPath: true } } },
     });
 
     try {
@@ -87,6 +95,73 @@ export class TasksService {
       throw new ServiceUnavailableException("Redis belum tersedia. Tugas belum dapat dikirim ulang.");
     }
     return { id: task.id, status: "QUEUED" as const };
+  }
+
+  async prepareWorktree(taskId: string) {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
+      include: { project: true },
+    });
+    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
+    if (task.status !== "APPROVED") throw new ConflictException("Setujui rencana tugas sebelum menyiapkan worktree.");
+    if (task.worktreePath && task.worktreeBranch && existsSync(task.worktreePath)) {
+      return { taskId, status: "READY", path: task.worktreePath, branch: task.worktreeBranch, createdAt: task.worktreeCreatedAt };
+    }
+
+    const preflight = await this.projects.repositoryStatus(task.projectId);
+    if (!preflight.readyForWorktree || !preflight.repositoryPath) {
+      throw new ConflictException({ message: "Repo belum siap untuk worktree.", blockers: preflight.blockers, warnings: preflight.warnings });
+    }
+    if (task.project.repositoryUrl && !preflight.remoteMatches) {
+      throw new ConflictException("Remote origin lokal berbeda dari URL repo project. Samakan URL sebelum menyiapkan worktree.");
+    }
+
+    const repositoryRoot = realpathSync(preflight.repositoryPath);
+    const gitMetadata = join(repositoryRoot, ".git");
+    if (!existsSync(gitMetadata)) throw new ConflictException("Folder .git tidak ditemukan di repo project.");
+    let gitDirectory = gitMetadata;
+    if (statSync(gitMetadata).isFile()) {
+      const gitPointer = readFileSync(gitMetadata, "utf8").trim().match(/^gitdir:\s*(.+)$/i);
+      if (!gitPointer) throw new ConflictException("File .git tidak valid.");
+      gitDirectory = resolve(repositoryRoot, gitPointer[1]);
+    }
+
+    const worktreeParent = join(repositoryRoot, ".mad-agent", "worktrees");
+    mkdirSync(worktreeParent, { recursive: true });
+    const canonicalParent = realpathSync(worktreeParent);
+    const relativeParent = relative(repositoryRoot, canonicalParent);
+    if (relativeParent === ".." || relativeParent.startsWith(`..${sep}`) || isAbsolute(relativeParent)) {
+      throw new ConflictException("Folder worktree berada di luar repo yang diizinkan.");
+    }
+    const worktreePath = join(canonicalParent, task.id);
+    const worktreeBranch = `mad/task/${task.id}`;
+    if (existsSync(worktreePath)) throw new ConflictException("Folder worktree sudah ada tetapi belum terdaftar pada tugas ini.");
+
+    const git = async (args: string[]) => (await execFile("git", [`--git-dir=${gitDirectory}`, `--work-tree=${repositoryRoot}`, ...args], {
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+      encoding: "utf8",
+    })).stdout.trim();
+
+    await git(["worktree", "add", "-b", worktreeBranch, worktreePath, "HEAD"]);
+    const createdAt = new Date();
+    try {
+      await this.prisma.$transaction([
+        this.prisma.task.update({
+          where: { id: task.id },
+          data: { worktreePath, worktreeBranch, worktreeCreatedAt: createdAt },
+        }),
+        this.prisma.taskEvent.create({
+          data: { taskId: task.id, type: "WORKTREE_READY", message: `Worktree terisolasi disiapkan pada branch ${worktreeBranch}. Agen belum menjalankan perubahan kode.` },
+        }),
+      ]);
+    } catch (error) {
+      await git(["worktree", "remove", "--force", worktreePath]).catch(() => undefined);
+      await git(["branch", "-D", worktreeBranch]).catch(() => undefined);
+      throw error;
+    }
+    return { taskId, status: "READY", path: worktreePath, branch: worktreeBranch, createdAt };
   }
 
   async decide(taskId: string, approvalId: string, decision: "APPROVE" | "REJECT") {

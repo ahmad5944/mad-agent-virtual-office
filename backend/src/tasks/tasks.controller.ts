@@ -22,6 +22,11 @@ export class TasksController {
     return this.tasks.retry(taskId);
   }
 
+  @Post(":taskId/worktree")
+  prepareWorktree(@Param("taskId") taskId: string) {
+    return this.tasks.prepareWorktree(taskId);
+  }
+
   @Post(":taskId/approvals/:approvalId/decision")
   decide(
     @Param("taskId") taskId: string,
