@@ -25,12 +25,12 @@ npm run dev:all
 
 Open `http://localhost:3000`; the API runs at `http://localhost:4000`.
 
-The default `AI_MODE=demo` generates a sample plan without calling a model or incurring API usage charges. To use OpenAI planning, set `AI_MODE=openai` and provide `OPENAI_API_KEY` in `backend/.env`.
+The default `AI_MODE=demo` generates a sample plan without calling a model or incurring API usage charges. To use OpenAI planning and coding, set `AI_MODE=openai` and provide `OPENAI_API_KEY` in `backend/.env`. Coding uses `AGENT_SANDBOX=docker` and a Node sandbox image (default `node:22-bookworm-slim`); the sandbox container has networking disabled and receives only the task worktree. The model API call still uses the configured OpenAI API and may incur usage charges.
 
 ## Repository preflight
 
-Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree. After a task plan is approved, use **Siapkan worktree terisolasi** in Tasks to create a task branch under `.mad-agent/worktrees/<task-id>`; the app records its path and branch. This only prepares the workspace. An AI developer agent does not yet edit or commit code.
+Each project can store a Git URL and local folder. The API checks repositories only under `REPOSITORY_ROOT`; the preflight is read-only. Creating an isolated worktree requires a base commit and a clean working tree. After a task plan is approved, use **Siapkan worktree terisolasi** in Tasks, then **Mulai implementasi dengan Kiki** to start a task branch under `.mad-agent/worktrees/<task-id>`. Kiki edits only that branch in a Docker sandbox with network access disabled. It does not commit or push; results remain in review until you inspect them.
 
 ## Current scope
 
-The app supports project selection/creation, task briefs, demo/OpenAI plan generation, plan approval, and isolated Git worktree preparation. Code execution by Developer agents, authentication, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.
+The app supports project selection/creation, task briefs, demo/OpenAI plan generation, plan approval, isolated worktree preparation, and opt-in Kiki implementation in Docker. Authentication, QA automation, change acceptance/revision controls, and external service integrations are not enabled yet. Do not expose the local development API publicly; production deployment requires authentication and production secrets.

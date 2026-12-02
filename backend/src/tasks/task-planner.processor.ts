@@ -27,6 +27,7 @@ export class TaskPlannerProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ taskId: string }>) {
+    if (job.name !== "plan-task") return;
     const task = await this.prisma.task.findUnique({
       where: { id: job.data.taskId },
       include: { project: true },

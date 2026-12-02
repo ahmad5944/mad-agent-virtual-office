@@ -17,6 +17,7 @@ export class TasksService {
     private readonly prisma: PrismaService,
     private readonly projects: ProjectsService,
     @InjectQueue("agent-runs") private readonly agentQueue: Queue,
+    @InjectQueue("agent-implementations") private readonly implementationQueue: Queue,
   ) {}
 
   list() {
@@ -95,6 +96,56 @@ export class TasksService {
       throw new ServiceUnavailableException("Redis belum tersedia. Tugas belum dapat dikirim ulang.");
     }
     return { id: task.id, status: "QUEUED" as const };
+  }
+
+  async execute(taskId: string) {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
+    });
+    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
+    if (task.status !== "APPROVED") throw new ConflictException("Rencana harus disetujui sebelum implementasi dimulai.");
+    if (!task.worktreePath || !task.worktreeBranch || !existsSync(task.worktreePath)) {
+      throw new ConflictException("Siapkan worktree tugas terlebih dahulu.");
+    }
+    if ((process.env.AI_MODE ?? "demo").toLowerCase() !== "openai" || !process.env.OPENAI_API_KEY?.trim()) {
+      throw new ServiceUnavailableException("Coding agent memerlukan AI_MODE=openai dan OPENAI_API_KEY pada backend/.env.");
+    }
+    if ((process.env.AGENT_SANDBOX ?? "docker").toLowerCase() !== "docker") {
+      throw new ServiceUnavailableException("Eksekusi coding hanya tersedia melalui sandbox Docker.");
+    }
+    const sandboxImage = process.env.AGENT_SANDBOX_IMAGE ?? "node:22-bookworm-slim";
+    try {
+      await execFile("docker", ["image", "inspect", sandboxImage], {
+        windowsHide: true,
+        timeout: 5000,
+        maxBuffer: 64 * 1024,
+        encoding: "utf8",
+      });
+    } catch {
+      throw new ServiceUnavailableException(`Docker atau image sandbox '${sandboxImage}' belum siap. Jalankan Docker, lalu docker pull ${sandboxImage}.`);
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.task.update({ where: { id: task.id }, data: { status: "IN_PROGRESS", assignedAgentId: "kiki" } }),
+      this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "WORKING" } }),
+      this.prisma.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUED", message: `Kiki masuk antrean untuk branch ${task.worktreeBranch}. Perubahan tetap di worktree dan tidak akan di-commit atau di-push otomatis.` } }),
+    ]);
+    try {
+      await this.implementationQueue.add("execute-task", { taskId: task.id }, {
+        jobId: `${task.id}-implementation`,
+        attempts: 1,
+        removeOnComplete: { age: 86400, count: 500 },
+        removeOnFail: { age: 604800 },
+      });
+    } catch {
+      await this.prisma.$transaction([
+        this.prisma.task.update({ where: { id: task.id }, data: { status: "APPROVED", assignedAgentId: null } }),
+        this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } }),
+        this.prisma.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUE_FAILED", message: "Redis belum tersedia. Implementasi belum dimulai; tugas dikembalikan ke status disetujui." } }),
+      ]);
+      throw new ServiceUnavailableException("Redis belum tersedia. Implementasi belum dapat dimulai.");
+    }
+    return { taskId: task.id, status: "IN_PROGRESS" as const };
   }
 
   async prepareWorktree(taskId: string) {
