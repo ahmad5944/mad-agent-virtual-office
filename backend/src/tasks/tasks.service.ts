@@ -1,23 +1,20 @@
 import { InjectQueue } from "@nestjs/bullmq";
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
-import { execFile as execFileCallback } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Queue } from "bullmq";
-import { ProjectsService } from "../projects/projects.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import type { Prisma } from "../generated/prisma/client.js";
 import { CreateTaskDto } from "./create-task.dto.js";
+import { TaskCancellationRegistry } from "./task-cancellation.registry.js";
 
-const execFile = promisify(execFileCallback);
+const taskStatuses = ["DRAFT", "QUEUED", "PLANNING", "IN_PROGRESS", "WAITING_APPROVAL", "APPROVED", "REVIEW", "COMPLETED", "BLOCKED", "CANCELLED"] as const;
 
 @Injectable()
 export class TasksService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly projects: ProjectsService,
     @InjectQueue("agent-runs") private readonly agentQueue: Queue,
-    @InjectQueue("agent-implementations") private readonly implementationQueue: Queue,
+    @InjectQueue("agent-executions") private readonly executionQueue: Queue,
+    private readonly cancellations: TaskCancellationRegistry,
   ) {}
 
   list() {
@@ -25,12 +22,50 @@ export class TasksService {
       orderBy: { createdAt: "desc" },
       take: 50,
       include: {
-        project: { select: { id: true, name: true, repositoryUrl: true, repositoryPath: true } },
+        project: { select: { id: true, name: true } },
         assignedAgent: { select: { id: true, name: true, role: true } },
-        events: { orderBy: { createdAt: "desc" }, take: 20 },
+        events: { where: { type: { not: "AI_USAGE_RECORDED" } }, orderBy: { createdAt: "desc" }, take: 20 },
         approvals: { orderBy: { createdAt: "desc" }, take: 3 },
       },
     });
+  }
+
+  async search(input: { projectId?: string; query?: string; status?: string; page?: string; pageSize?: string }) {
+    const page = Math.max(1, Math.min(100_000, Number.parseInt(input.page ?? "1", 10) || 1));
+    const pageSize = Math.max(1, Math.min(50, Number.parseInt(input.pageSize ?? "20", 10) || 20));
+    const projects = await this.prisma.project.findMany({
+      where: { workspace: { slug: "ahmad-workspace" }, ...(input.projectId ? { id: input.projectId } : {}) },
+      select: { id: true },
+    });
+    const projectIds = projects.map((project) => project.id);
+    const query = input.query?.trim().slice(0, 200);
+    const status = input.status ?? "ALL";
+    const exactStatus = taskStatuses.find((candidate) => candidate === status);
+    const statusFilter: Prisma.TaskWhereInput["status"] = status === "ACTIVE"
+      ? { in: ["QUEUED", "PLANNING", "IN_PROGRESS"] }
+      : status === "WAITING" ? { in: ["WAITING_APPROVAL", "REVIEW"] }
+        : exactStatus ? exactStatus : undefined;
+    const where: Prisma.TaskWhereInput = {
+      projectId: { in: projectIds },
+      ...(query ? { OR: [{ title: { contains: query, mode: "insensitive" } }, { brief: { contains: query, mode: "insensitive" } }] } : {}),
+      ...(statusFilter ? { status: statusFilter } : {}),
+    };
+    const [total, data] = await Promise.all([
+      this.prisma.task.count({ where }),
+      this.prisma.task.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          project: { select: { id: true, name: true } },
+          assignedAgent: { select: { id: true, name: true, role: true } },
+          events: { where: { type: { not: "AI_USAGE_RECORDED" } }, orderBy: { createdAt: "desc" }, take: 20 },
+          approvals: { orderBy: { createdAt: "desc" }, take: 3 },
+        },
+      }),
+    ]);
+    return { data, total, page, pageSize, pageCount: Math.ceil(total / pageSize) };
   }
 
   async create(input: CreateTaskDto) {
@@ -47,16 +82,17 @@ export class TasksService {
           create: { workspaceId: workspace.id, name: input.projectName?.trim() || "Client Portal" },
         });
     if (!project) throw new NotFoundException("Project aktif tidak ditemukan di workspace ini.");
+    if (project.status !== "ACTIVE") throw new BadRequestException("Project sedang dijeda. Aktifkan kembali sebelum mengirim brief baru.");
     const brief = input.brief.trim();
     const task = await this.prisma.task.create({
       data: {
         projectId: project.id,
-        title: brief.length > 78 ? `${brief.slice(0, 75)}...` : brief,
+        title: input.title?.trim() || (brief.length > 78 ? `${brief.slice(0, 75)}...` : brief),
         brief,
         status: "QUEUED",
         events: { create: { type: "TASK_RECEIVED", message: "Brief diterima dan disimpan." } },
       },
-      include: { project: { select: { id: true, name: true, repositoryUrl: true, repositoryPath: true } } },
+      include: { project: { select: { id: true, name: true } } },
     });
 
     try {
@@ -77,14 +113,27 @@ export class TasksService {
   }
 
   async retry(taskId: string) {
-    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
+    const task = await this.prisma.task.findUnique({ where: { id: taskId }, include: { approvals: { orderBy: { createdAt: "desc" }, take: 1 }, events: { where: { type: "PLAN_READY" }, orderBy: { createdAt: "desc" }, take: 1 } } });
     if (!task) throw new NotFoundException("Tugas tidak ditemukan.");
     if (task.status !== "BLOCKED") throw new BadRequestException("Hanya tugas yang terblokir yang dapat dikirim ulang.");
 
-    await this.prisma.task.update({ where: { id: task.id }, data: { status: "QUEUED" } });
-    await this.prisma.taskEvent.create({ data: { taskId: task.id, type: "TASK_REQUEUED", message: "Tugas dikirim ulang ke antrean agen." } });
+    const latestApproval = task.approvals[0];
+    const resumeExecution = latestApproval?.status === "APPROVED" && latestApproval.action === "APPROVE_WORK_PLAN"
+      || latestApproval?.status === "REJECTED" && latestApproval.action === "REVIEW_IMPLEMENTATION"
+      || ["APPROVED", "REJECTED"].includes(latestApproval?.status ?? "") && latestApproval?.action === "APPROVE_DESIGN_BRIEF";
+    const jobName = resumeExecution ? "execute-task" : "plan-task";
+    const retryStatus = resumeExecution ? "IN_PROGRESS" : "QUEUED";
+    let planNeedsDesign = false;
+    try { planNeedsDesign = (JSON.parse(task.events[0]?.message ?? "null") as { steps?: Array<{ agent?: string }> } | null)?.steps?.some((step) => step.agent === "Mochi") ?? false; } catch { planNeedsDesign = false; }
+    const retryDesign = latestApproval?.action === "APPROVE_DESIGN_BRIEF" && latestApproval.status === "REJECTED"
+      || latestApproval?.action === "APPROVE_WORK_PLAN" && latestApproval.status === "APPROVED" && planNeedsDesign;
+    const retryAgentId = retryDesign ? "mochi" : resumeExecution ? "kiki" : null;
+    const retryMessage = retryDesign ? "Brief desain Mochi dikirim ulang ke antrean." : resumeExecution ? "Eksekusi Kiki dikirim ulang ke antrean." : "Tugas dikirim ulang ke antrean Momo.";
+    await this.prisma.task.update({ where: { id: task.id }, data: { status: retryStatus, assignedAgentId: retryAgentId } });
+    await this.prisma.taskEvent.create({ data: { taskId: task.id, type: "TASK_REQUEUED", message: retryMessage } });
     try {
-      await this.agentQueue.add("plan-task", { taskId: task.id }, {
+      const targetQueue = jobName === "execute-task" ? this.executionQueue : this.agentQueue;
+      await targetQueue.add(jobName, { taskId: task.id }, {
         jobId: `${task.id}-retry-${Date.now()}`,
         attempts: 3,
         backoff: { type: "exponential", delay: 2000 },
@@ -92,186 +141,114 @@ export class TasksService {
         removeOnFail: { age: 604800 },
       });
     } catch {
-      await this.prisma.task.update({ where: { id: task.id }, data: { status: "BLOCKED" } });
+      await this.prisma.task.update({ where: { id: task.id }, data: { status: "BLOCKED", assignedAgentId: null } });
+      if (retryAgentId) await this.prisma.agent.updateMany({ where: { id: retryAgentId }, data: { status: "AVAILABLE" } });
       throw new ServiceUnavailableException("Redis belum tersedia. Tugas belum dapat dikirim ulang.");
     }
-    return { id: task.id, status: "QUEUED" as const };
+    return { id: task.id, status: retryStatus };
   }
 
-  async execute(taskId: string) {
-    const task = await this.prisma.task.findFirst({
-      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
+  async cancel(taskId: string) {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: { approvals: { where: { status: "PENDING" } } },
     });
-    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
-    if (task.status !== "APPROVED") throw new ConflictException("Rencana harus disetujui sebelum implementasi dimulai.");
-    if (!task.worktreePath || !task.worktreeBranch || !existsSync(task.worktreePath)) {
-      throw new ConflictException("Siapkan worktree tugas terlebih dahulu.");
-    }
-    if ((process.env.AI_MODE ?? "demo").toLowerCase() !== "openai" || !process.env.OPENAI_API_KEY?.trim()) {
-      throw new ServiceUnavailableException("Coding agent memerlukan AI_MODE=openai dan OPENAI_API_KEY pada backend/.env.");
-    }
-    if ((process.env.AGENT_SANDBOX ?? "docker").toLowerCase() !== "docker") {
-      throw new ServiceUnavailableException("Eksekusi coding hanya tersedia melalui sandbox Docker.");
-    }
-    const sandboxImage = process.env.AGENT_SANDBOX_IMAGE ?? "node:22-bookworm-slim";
-    try {
-      await execFile("docker", ["image", "inspect", sandboxImage], {
-        windowsHide: true,
-        timeout: 5000,
-        maxBuffer: 64 * 1024,
-        encoding: "utf8",
-      });
-    } catch {
-      throw new ServiceUnavailableException(`Docker atau image sandbox '${sandboxImage}' belum siap. Jalankan Docker, lalu docker pull ${sandboxImage}.`);
+    if (!task) throw new NotFoundException("Tugas tidak ditemukan.");
+    const cancellableStatuses = ["QUEUED", "PLANNING", "IN_PROGRESS", "WAITING_APPROVAL", "REVIEW", "BLOCKED"] as const;
+    if (!(cancellableStatuses as readonly string[]).includes(task.status)) {
+      throw new BadRequestException("Tugas ini sudah selesai atau dibatalkan.");
     }
 
     await this.prisma.$transaction(async (transaction) => {
-      const claimed = await transaction.task.updateMany({
-        where: { id: task.id, status: "APPROVED" },
-        data: { status: "IN_PROGRESS", assignedAgentId: "kiki" },
+      const changed = await transaction.task.updateMany({
+        where: { id: task.id, status: { in: [...cancellableStatuses] } },
+        data: { status: "CANCELLED", assignedAgentId: null },
       });
-      if (claimed.count !== 1) throw new ConflictException("Tugas sudah mulai diproses atau statusnya berubah.");
-      await transaction.agent.updateMany({ where: { id: "kiki" }, data: { status: "WORKING" } });
-      await transaction.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUED", message: `Kiki masuk antrean untuk branch ${task.worktreeBranch}. Perubahan tetap di worktree dan tidak akan di-commit atau di-push otomatis.` } });
+      if (!changed.count) throw new BadRequestException("Status tugas berubah. Muat ulang daftar lalu coba lagi.");
+      await transaction.approval.updateMany({
+        where: { taskId: task.id, status: "PENDING" },
+        data: { status: "REJECTED", note: "Keputusan dibatalkan oleh pemilik workspace.", decidedAt: new Date() },
+      });
+      if (task.assignedAgentId) await transaction.agent.updateMany({ where: { id: task.assignedAgentId }, data: { status: "AVAILABLE" } });
+      await transaction.taskEvent.create({ data: { taskId: task.id, type: "TASK_CANCELLED", message: ["PLANNING", "IN_PROGRESS"].includes(task.status)
+        ? "Tugas aktif dibatalkan. Worker menghentikan panggilan AI aktif bila masih terhubung; perubahan yang sudah tertulis ke worktree terisolasi tetap perlu ditinjau."
+        : "Tugas dibatalkan oleh pemilik workspace." } });
     });
-    try {
-      await this.implementationQueue.add("execute-task", { taskId: task.id }, {
-        jobId: `${task.id}-implementation-${Date.now()}`,
-        attempts: 1,
-        removeOnComplete: { age: 86400, count: 500 },
-        removeOnFail: { age: 604800 },
-      });
-    } catch {
-      await this.prisma.$transaction([
-        this.prisma.task.update({ where: { id: task.id }, data: { status: "APPROVED", assignedAgentId: null } }),
-        this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } }),
-        this.prisma.taskEvent.create({ data: { taskId: task.id, type: "IMPLEMENTATION_QUEUE_FAILED", message: "Redis belum tersedia. Implementasi belum dimulai; tugas dikembalikan ke status disetujui." } }),
-      ]);
-      throw new ServiceUnavailableException("Redis belum tersedia. Implementasi belum dapat dimulai.");
-    }
-    return { taskId: task.id, status: "IN_PROGRESS" as const };
+    this.cancellations.cancel(task.id);
+    return { id: task.id, status: "CANCELLED" };
   }
 
-  async reviewImplementation(taskId: string, decision: "ACCEPT" | "REQUEST_CHANGES", note?: string) {
-    const task = await this.prisma.task.findFirst({
-      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
-    });
-    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
-    if (task.status !== "REVIEW") throw new ConflictException("Tugas belum memiliki hasil implementasi untuk direview.");
-    if (decision === "REQUEST_CHANGES" && !note?.trim()) {
-      throw new BadRequestException("Tuliskan catatan perubahan yang perlu dilakukan.");
-    }
-
-    const accepted = decision === "ACCEPT";
-    await this.prisma.$transaction(async (transaction) => {
-      const reviewed = await transaction.task.updateMany({
-        where: { id: task.id, status: "REVIEW" },
-        data: { status: accepted ? "COMPLETED" : "APPROVED", assignedAgentId: null },
-      });
-      if (reviewed.count !== 1) throw new ConflictException("Status tugas berubah saat review. Segarkan daftar lalu coba kembali.");
-      await transaction.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
-      await transaction.taskEvent.create({
-        data: {
-          taskId: task.id,
-          type: accepted ? "IMPLEMENTATION_ACCEPTED" : "IMPLEMENTATION_REVISION_REQUESTED",
-          message: accepted ? "Ahmad menerima hasil implementasi Kiki." : note!.trim(),
-        },
-      });
-    });
-
-    return { taskId: task.id, status: accepted ? "COMPLETED" as const : "APPROVED" as const };
-  }
-
-  async prepareWorktree(taskId: string) {
-    const task = await this.prisma.task.findFirst({
-      where: { id: taskId, project: { workspace: { slug: "ahmad-workspace" } } },
-      include: { project: true },
-    });
-    if (!task) throw new NotFoundException("Tugas tidak ditemukan di workspace ini.");
-    if (task.status !== "APPROVED") throw new ConflictException("Setujui rencana tugas sebelum menyiapkan worktree.");
-    if (task.worktreePath && task.worktreeBranch && existsSync(task.worktreePath)) {
-      return { taskId, status: "READY", path: task.worktreePath, branch: task.worktreeBranch, createdAt: task.worktreeCreatedAt };
-    }
-
-    const preflight = await this.projects.repositoryStatus(task.projectId);
-    if (!preflight.readyForWorktree || !preflight.repositoryPath) {
-      throw new ConflictException({ message: "Repo belum siap untuk worktree.", blockers: preflight.blockers, warnings: preflight.warnings });
-    }
-    if (task.project.repositoryUrl && !preflight.remoteMatches) {
-      throw new ConflictException("Remote origin lokal berbeda dari URL repo project. Samakan URL sebelum menyiapkan worktree.");
-    }
-
-    const repositoryRoot = realpathSync(preflight.repositoryPath);
-    const gitMetadata = join(repositoryRoot, ".git");
-    if (!existsSync(gitMetadata)) throw new ConflictException("Folder .git tidak ditemukan di repo project.");
-    let gitDirectory = gitMetadata;
-    if (statSync(gitMetadata).isFile()) {
-      const gitPointer = readFileSync(gitMetadata, "utf8").trim().match(/^gitdir:\s*(.+)$/i);
-      if (!gitPointer) throw new ConflictException("File .git tidak valid.");
-      gitDirectory = resolve(repositoryRoot, gitPointer[1]);
-    }
-
-    const worktreeParent = join(repositoryRoot, ".mad-agent", "worktrees");
-    mkdirSync(worktreeParent, { recursive: true });
-    const canonicalParent = realpathSync(worktreeParent);
-    const relativeParent = relative(repositoryRoot, canonicalParent);
-    if (relativeParent === ".." || relativeParent.startsWith(`..${sep}`) || isAbsolute(relativeParent)) {
-      throw new ConflictException("Folder worktree berada di luar repo yang diizinkan.");
-    }
-    const worktreePath = join(canonicalParent, task.id);
-    const worktreeBranch = `mad/task/${task.id}`;
-    if (existsSync(worktreePath)) throw new ConflictException("Folder worktree sudah ada tetapi belum terdaftar pada tugas ini.");
-
-    const git = async (args: string[]) => (await execFile("git", [`--git-dir=${gitDirectory}`, `--work-tree=${repositoryRoot}`, ...args], {
-      windowsHide: true,
-      timeout: 15000,
-      maxBuffer: 1024 * 1024,
-      encoding: "utf8",
-    })).stdout.trim();
-
-    await git(["worktree", "add", "-b", worktreeBranch, worktreePath, "HEAD"]);
-    const createdAt = new Date();
-    try {
-      await this.prisma.$transaction([
-        this.prisma.task.update({
-          where: { id: task.id },
-          data: { worktreePath, worktreeBranch, worktreeCreatedAt: createdAt },
-        }),
-        this.prisma.taskEvent.create({
-          data: { taskId: task.id, type: "WORKTREE_READY", message: `Worktree terisolasi disiapkan pada branch ${worktreeBranch}. Agen belum menjalankan perubahan kode.` },
-        }),
-      ]);
-    } catch (error) {
-      await git(["worktree", "remove", "--force", worktreePath]).catch(() => undefined);
-      await git(["branch", "-D", worktreeBranch]).catch(() => undefined);
-      throw error;
-    }
-    return { taskId, status: "READY", path: worktreePath, branch: worktreeBranch, createdAt };
-  }
-
-  async decide(taskId: string, approvalId: string, decision: "APPROVE" | "REJECT") {
-    const approval = await this.prisma.approval.findFirst({ where: { id: approvalId, taskId } });
+  async decide(taskId: string, approvalId: string, decision: "APPROVE" | "REJECT", note?: string) {
+    const approval = await this.prisma.approval.findFirst({ where: { id: approvalId, taskId }, include: { task: { select: { brief: true } } } });
     if (!approval) throw new NotFoundException("Persetujuan tidak ditemukan untuk tugas ini.");
     if (approval.status !== "PENDING") throw new BadRequestException("Persetujuan ini sudah diputuskan.");
 
     const approved = decision === "APPROVE";
-    const nextStatus = approved ? "APPROVED" : "BLOCKED";
-    await this.prisma.$transaction([
-      this.prisma.approval.update({
-        where: { id: approval.id },
-        data: { status: approved ? "APPROVED" : "REJECTED", decidedAt: new Date() },
-      }),
-      this.prisma.task.update({ where: { id: taskId }, data: { status: nextStatus } }),
-      this.prisma.taskEvent.create({
+    const implementationReview = approval.action === "REVIEW_IMPLEMENTATION";
+    const designReview = approval.action === "APPROVE_DESIGN_BRIEF";
+    const revisionNote = note?.trim();
+    if (!approved && !revisionNote) throw new BadRequestException("Tulis catatan perubahan agar Momo tahu bagian yang perlu direvisi.");
+    if (approved && !implementationReview && !designReview) {
+      const planEvent = await this.prisma.taskEvent.findFirst({ where: { taskId, type: "PLAN_READY" }, orderBy: { createdAt: "desc" } });
+      if (planEvent) {
+        try {
+          const plan = JSON.parse(planEvent.message) as { questions?: string[] };
+          if (plan.questions?.length) throw new BadRequestException("Rencana masih memiliki pertanyaan. Pilih 'Minta revisi' dan tulis jawabannya sebelum menyetujui.");
+        } catch (error) {
+          if (error instanceof BadRequestException) throw error;
+        }
+      }
+    }
+    const nextStatus = implementationReview ? (approved ? "COMPLETED" : "IN_PROGRESS") : (approved || designReview ? "IN_PROGRESS" : "QUEUED");
+    const eventType = implementationReview
+      ? (approved ? "IMPLEMENTATION_APPROVED" : "IMPLEMENTATION_REVISION_REQUESTED")
+      : designReview ? (approved ? "DESIGN_BRIEF_APPROVED" : "DESIGN_REVISION_REQUESTED")
+        : (approved ? "PLAN_APPROVED" : "PLAN_REVISION_REQUESTED");
+    const eventMessage = implementationReview
+      ? (approved ? "Hasil implementasi disetujui. Perubahan tetap berada pada branch kerja untuk ditinjau atau digabung secara manual." : `Catatan perubahan implementasi: ${revisionNote}`)
+      : designReview
+        ? (approved ? "Brief desain Mochi disetujui. Kiki mulai mengerjakan implementasi." : `Catatan revisi brief desain Mochi: ${revisionNote}`)
+        : (approved ? "Rencana kerja Momo disetujui. Kiki mulai mengerjakan perubahan pada branch terisolasi." : `Catatan revisi rencana: ${revisionNote}`);
+    await this.prisma.$transaction(async (transaction) => {
+      const taskChange = await transaction.task.updateMany({
+        where: { id: taskId, status: implementationReview ? "REVIEW" : "WAITING_APPROVAL" },
         data: {
-          taskId,
-          type: approved ? "PLAN_APPROVED" : "PLAN_REJECTED",
-          message: approved
-            ? "Rencana kerja Momo disetujui. Tahap eksekusi kode belum diaktifkan."
-            : "Rencana kerja belum disetujui. Perlu diperbaiki sebelum pekerjaan dilanjutkan.",
+          status: nextStatus,
+          assignedAgentId: implementationReview && !approved ? "kiki" : null,
+          ...(!approved ? { brief: `${approval.task.brief}\n\nCatatan ${implementationReview ? "perubahan implementasi" : designReview ? "revisi desain" : "revisi rencana"} dari pengguna:\n${revisionNote}` } : {}),
         },
-      }),
-    ]);
+      });
+      if (!taskChange.count) throw new BadRequestException("Status tugas berubah. Muat ulang daftar sebelum memutuskan persetujuan.");
+      const approvalChange = await transaction.approval.updateMany({
+        where: { id: approval.id, taskId, status: "PENDING" },
+        data: { status: approved ? "APPROVED" : "REJECTED", note: approved ? undefined : revisionNote, decidedAt: new Date() },
+      });
+      if (!approvalChange.count) throw new BadRequestException("Persetujuan ini sudah diputuskan.");
+      await transaction.taskEvent.create({ data: { taskId, type: eventType, message: eventMessage } });
+    });
+    if (implementationReview && approved) {
+      await this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
+    }
+
+    const shouldQueue = !implementationReview || !approved;
+    if (shouldQueue) {
+      const jobName = implementationReview || approved || designReview ? "execute-task" : "plan-task";
+      try {
+        const targetQueue = jobName === "execute-task" ? this.executionQueue : this.agentQueue;
+        await targetQueue.add(jobName, { taskId }, {
+          jobId: `${taskId}-${jobName}-${Date.now()}`,
+          attempts: 3,
+          backoff: { type: "exponential", delay: 2000 },
+          removeOnComplete: { age: 86400, count: 500 },
+          removeOnFail: { age: 604800 },
+        });
+      } catch {
+        await this.prisma.task.update({ where: { id: taskId }, data: { status: "BLOCKED", assignedAgentId: null } });
+        if (jobName === "execute-task") await this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
+        await this.prisma.taskEvent.create({ data: { taskId, type: "QUEUE_UNAVAILABLE", message: "Keputusan tersimpan, tetapi Redis belum tersedia sehingga agen belum dapat melanjutkan." } });
+        throw new ServiceUnavailableException("Keputusan tersimpan, tetapi Redis belum tersedia.");
+      }
+    }
     return { taskId, status: nextStatus };
   }
 }

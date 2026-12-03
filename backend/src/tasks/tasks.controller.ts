@@ -1,12 +1,22 @@
-import { Body, Controller, Get, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
 import { CreateTaskDto } from "./create-task.dto.js";
 import { DecideApprovalDto } from "./decide-approval.dto.js";
-import { ReviewImplementationDto } from "./review-implementation.dto.js";
 import { TasksService } from "./tasks.service.js";
 
 @Controller("tasks")
 export class TasksController {
   constructor(private readonly tasks: TasksService) {}
+
+  @Get("search")
+  search(
+    @Query("projectId") projectId?: string,
+    @Query("q") query?: string,
+    @Query("status") status?: string,
+    @Query("page") page?: string,
+    @Query("pageSize") pageSize?: string,
+  ) {
+    return this.tasks.search({ projectId, query, status, page, pageSize });
+  }
 
   @Get()
   list() {
@@ -23,19 +33,9 @@ export class TasksController {
     return this.tasks.retry(taskId);
   }
 
-  @Post(":taskId/worktree")
-  prepareWorktree(@Param("taskId") taskId: string) {
-    return this.tasks.prepareWorktree(taskId);
-  }
-
-  @Post(":taskId/execute")
-  execute(@Param("taskId") taskId: string) {
-    return this.tasks.execute(taskId);
-  }
-
-  @Post(":taskId/review")
-  reviewImplementation(@Param("taskId") taskId: string, @Body() input: ReviewImplementationDto) {
-    return this.tasks.reviewImplementation(taskId, input.decision, input.note);
+  @Post(":taskId/cancel")
+  cancel(@Param("taskId") taskId: string) {
+    return this.tasks.cancel(taskId);
   }
 
   @Post(":taskId/approvals/:approvalId/decision")
@@ -44,6 +44,6 @@ export class TasksController {
     @Param("approvalId") approvalId: string,
     @Body() input: DecideApprovalDto,
   ) {
-    return this.tasks.decide(taskId, approvalId, input.decision);
+    return this.tasks.decide(taskId, approvalId, input.decision, input.note);
   }
 }

@@ -2,23 +2,25 @@
   "name": "mad-virtual-intellegent",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["frontend", "backend"],
+  "workspaces": ["backend", "frontend"],
   "scripts": {
-    "dev": "npm run dev --workspace @mad/frontend",
+    "dev": "npm run dev:all",
     "dev:web": "npm run dev --workspace @mad/frontend",
     "dev:api": "npm run start:dev --workspace @mad/backend",
     "dev:all": "concurrently -k -n web,api \"npm run dev:web\" \"npm run dev:api\"",
-    "db:up": "docker compose up -d",
+    "start:web": "npm run start --workspace @mad/frontend",
+    "start:api": "npm run start:prod --workspace @mad/backend",
+    "start": "concurrently -k -n web,api \"npm run start:web\" \"npm run start:api\"",
+    "db:up": "docker compose up -d --wait",
     "db:generate": "npm run db:generate --workspace @mad/backend",
     "db:migrate": "npm run db:migrate --workspace @mad/backend",
     "db:seed": "npm run db:seed --workspace @mad/backend",
-    "build": "npm run build --workspace @mad/frontend && npm run build --workspace @mad/backend",
     "build:web": "npm run build --workspace @mad/frontend",
     "build:api": "npm run build --workspace @mad/backend",
-    "start": "npm run start --workspace @mad/frontend",
+    "build": "npm run db:generate && npm run build:web && npm run build:api",
     "lint": "npm run lint --workspace @mad/frontend"
   },
-  "devDependencies": {
+  "dependencies": {
     "concurrently": "^9.0.0"
   }
 }
