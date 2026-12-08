@@ -1,8 +1,10 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Agent = { name: string; role: string; cat: string; color: string; activity: string; status: string; backendStatus?: string; currentProject?: string };
+type OfficeAgentPosition = { left: number; top: number; room: string };
+type OfficeWalker = OfficeAgentPosition & { id: string; name: string; cat: string; color: string; hallStartX: number; hallStartY: number; hallEndX: number; hallEndY: number; endX: number; endY: number };
 type AgentRecord = { id: string; name: string; role: string; status: string; currentTask: { id: string; title: string; status: string; project: { name: string } } | null };
 type TaskEvent = { type: string; message: string; createdAt?: string };
 type ApprovalRecord = { id: string; status: string; action: string };
@@ -79,8 +81,8 @@ function agentRoomLabel(room: string) {
   return ({ meeting: "Meeting Room", lounge: "Kitchen & Lounge", game: "Game Room", focus: "Focus Room", studio: "Creative Studio", qa: "QA Lab", ops: "Ops Room", work: "Open Work Area" } as Record<string, string>)[room] ?? "Open Work Area";
 }
 
-function RoomAgent({ agent, onSelect, index = 0, centered = false }: { agent: Agent; onSelect: (name: string) => void; index?: number; centered?: boolean }) {
-  return <button type="button" className={`room-agent room-agent-${agent.name.toLowerCase()}`} style={{ left: centered ? "50%" : `${8 + index * 27}%`, bottom: "2px", transform: centered ? "translateX(-50%)" : undefined }} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`} title={`${agent.name} · ${agent.status}`} onClick={() => onSelect(agent.name)}><Cat agent={agent} small/><small>{agent.name}</small></button>;
+function RoomAgent({ agent, onSelect, index = 0, centered = false, walking = false }: { agent: Agent; onSelect: (name: string) => void; index?: number; centered?: boolean; walking?: boolean }) {
+  return <button type="button" data-office-agent={agent.name} className={`room-agent room-agent-${agent.name.toLowerCase()}`} style={{ left: centered ? "50%" : `${8 + index * 27}%`, bottom: "2px", transform: centered ? "translateX(-50%)" : undefined, visibility: walking ? "hidden" : undefined }} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`} title={`${agent.name} · ${agent.status}`} onClick={() => onSelect(agent.name)}><Cat agent={agent} small/><small>{agent.name}</small></button>;
 }
 
 function getWorkPlan(events?: TaskEvent[]) {
@@ -297,6 +299,71 @@ export default function Home() {
   const [providerSaveError, setProviderSaveError] = useState("");
   const [reduceAnimations, setReduceAnimations] = useState(false);
   const [motionPreferenceLoaded, setMotionPreferenceLoaded] = useState(false);
+  const [officeWalkers, setOfficeWalkers] = useState<OfficeWalker[]>([]);
+  const floorplanRef = useRef<HTMLElement | null>(null);
+  const officePositionsRef = useRef(new Map<string, OfficeAgentPosition>());
+  const officeWalkTimeoutsRef = useRef(new Map<string, number>());
+
+  useLayoutEffect(() => {
+    if (activeNav !== "Virtual Office") {
+      officePositionsRef.current.clear();
+      setOfficeWalkers([]);
+      return;
+    }
+    const floorplan = floorplanRef.current;
+    if (!floorplan) return;
+
+    const currentPositions = new Map<string, OfficeAgentPosition>();
+    floorplan.querySelectorAll<HTMLElement>("[data-office-agent]").forEach((element) => {
+      const name = element.dataset.officeAgent;
+      const room = element.closest<HTMLElement>(".room");
+      if (!name || !room) return;
+      const rect = element.getBoundingClientRect();
+      currentPositions.set(name, { left: rect.left, top: rect.top, room: room.className });
+    });
+    const previousPositions = officePositionsRef.current;
+    officePositionsRef.current = currentPositions;
+
+    const reducedBySystem = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceAnimations || reducedBySystem) {
+      for (const timeout of officeWalkTimeoutsRef.current.values()) window.clearTimeout(timeout);
+      officeWalkTimeoutsRef.current.clear();
+      setOfficeWalkers([]);
+      return;
+    }
+
+    const hallway = floorplan.querySelector<HTMLElement>(".hallway")?.getBoundingClientRect();
+    if (!hallway) return;
+    const hallwayCenterY = hallway.top + hallway.height / 2;
+    const agentByName = new Map(agents.map((agent) => [agent.name, agent]));
+    const moves: OfficeWalker[] = [];
+    for (const [name, destination] of currentPositions) {
+      const source = previousPositions.get(name);
+      const agent = agentByName.get(name);
+      if (!source || source.room === destination.room || !agent) continue;
+      const id = `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      moves.push({
+        id, name, cat: agent.cat, color: agent.color,
+        left: source.left, top: source.top, room: destination.room,
+        hallStartX: 0, hallStartY: hallwayCenterY - source.top,
+        hallEndX: destination.left - source.left, hallEndY: hallwayCenterY - source.top,
+        endX: destination.left - source.left, endY: destination.top - source.top,
+      });
+    }
+    if (!moves.length) return;
+    setOfficeWalkers((current) => [...current.filter((walker) => !moves.some((move) => move.name === walker.name)), ...moves]);
+    for (const move of moves) {
+      const timeout = window.setTimeout(() => {
+        setOfficeWalkers((current) => current.filter((walker) => walker.id !== move.id));
+        officeWalkTimeoutsRef.current.delete(move.id);
+      }, 1_250);
+      officeWalkTimeoutsRef.current.set(move.id, timeout);
+    }
+  }, [activeNav, agentRecords, floorZoom, reduceAnimations]);
+
+  useEffect(() => () => {
+    for (const timeout of officeWalkTimeoutsRef.current.values()) window.clearTimeout(timeout);
+  }, []);
 
   useEffect(() => {
     try { setReduceAnimations(window.localStorage.getItem(REDUCE_MOTION_STORAGE_KEY) === "true"); } catch { /* Use the operating system preference when browser storage is unavailable. */ }
@@ -473,6 +540,14 @@ export default function Home() {
   const selectedAgentRecord = agentRecords.find((agent) => agent.name === selected.name);
   const activeAgentCount = agentRecords.filter((agent) => ["WORKING", "REVIEWING"].includes(agent.status)).length;
   const agentsInRoom = (room: string) => agentCards.filter((agent, index) => getAgentRoom(agent, index) === room);
+  const movingAgentNames = new Set(officeWalkers.map((walker) => walker.name));
+
+  function finishOfficeWalk(id: string) {
+    const timeout = officeWalkTimeoutsRef.current.get(id);
+    if (timeout) window.clearTimeout(timeout);
+    officeWalkTimeoutsRef.current.delete(id);
+    setOfficeWalkers((current) => current.filter((walker) => walker.id !== id));
+  }
 
   const activeProject = projects.find((project) => project.id === activeProjectId);
   const projectTasks = tasks.filter((task) => !activeProjectId || task.project?.id === activeProjectId);
@@ -755,21 +830,22 @@ export default function Home() {
           <div className="section-heading"><div><h2>Cozy Creative Hub</h2><p>Denah kantor · Pilih agen untuk melihat aktivitasnya</p></div><div className="floor-legend"><span><i className="legend-working" /> Bekerja</span><span><i className="legend-idle" /> Siap</span><div className="zoom-controls"><button type="button" aria-label="Perkecil denah" disabled={floorZoom <= 80} onClick={() => setFloorZoom((zoom) => Math.max(80, zoom - 10))}>−</button><span>{floorZoom}%</span><button type="button" aria-label="Perbesar denah" disabled={floorZoom >= 120} onClick={() => setFloorZoom((zoom) => Math.min(120, zoom + 10))}>＋</button></div></div></div>
 
           <div className="office-layout">
-            <section className="floorplan" aria-label={`Denah 2D virtual office, zoom ${floorZoom} persen`} style={{ zoom: floorZoom / 100 }}>
-              <div className="room meeting-room"><div className="room-label"><span>MEETING ROOM</span><small>{agentsInRoom("meeting").length} di ruang meeting</small></div><div className="meeting-screen"><b>SPRINT PLANNING</b><span>▂ ▅ ▃ ▇ ▄</span></div><div className="meeting-table"><span className="chair c1"/><span className="chair c2"/><span className="chair c3"/><span className="chair c4"/><span className="table-note">AGENDA · SPRINT 08</span></div>{agentsInRoom("meeting").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
-              <div className="room kitchen-room"><div className="room-label"><span>KITCHEN &amp; LOUNGE</span><small>{agentsInRoom("lounge").length} sedang istirahat</small></div><div className="kitchen-counter"><span>☕</span><span>◉</span><span>▤</span><span>◌</span></div><div className="lounge-sofa"><i/><i/><i/></div><div className="coffee-table">☕<br/><small>COFFEE</small></div><span className="plant plant-kitchen">♣</span>{agentsInRoom("lounge").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
+            <section ref={floorplanRef} className="floorplan" aria-label={`Denah 2D virtual office, zoom ${floorZoom} persen`} style={{ zoom: floorZoom / 100 }}>
+              <div className="room meeting-room"><div className="room-label"><span>MEETING ROOM</span><small>{agentsInRoom("meeting").length} di ruang meeting</small></div><div className="meeting-screen"><b>SPRINT PLANNING</b><span>▂ ▅ ▃ ▇ ▄</span></div><div className="meeting-table"><span className="chair c1"/><span className="chair c2"/><span className="chair c3"/><span className="chair c4"/><span className="table-note">AGENDA · SPRINT 08</span></div>{agentsInRoom("meeting").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
+              <div className="room kitchen-room"><div className="room-label"><span>KITCHEN &amp; LOUNGE</span><small>{agentsInRoom("lounge").length} sedang istirahat</small></div><div className="kitchen-counter"><span>☕</span><span>◉</span><span>▤</span><span>◌</span></div><div className="lounge-sofa"><i/><i/><i/></div><div className="coffee-table">☕<br/><small>COFFEE</small></div><span className="plant plant-kitchen">♣</span>{agentsInRoom("lounge").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
               <div className="room restroom-room"><div className="room-label"><span>RESTROOMS</span></div><div className="stall"><b>♟</b><small>01</small></div><div className="stall"><b>♙</b><small>02</small></div></div>
               <div className="room work-room"><div className="room-label"><span>OPEN WORK AREA</span><small>{agentsInRoom("work").length} di workstation</small></div><div className="desk-grid">
-                {agentsInRoom("work").map((agent, index) => <button className={`work-desk desk-${index + 1}`} key={agent.name} onClick={() => setSelectedAgentName(agent.name)} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`}><span className="monitor">{index % 2 === 0 ? "▥" : "⌘"}</span><span className="keyboard"/><Cat agent={agent}/><b className="desk-agent-name">{agent.name}</b></button>)}
+                {agentsInRoom("work").map((agent, index) => <button data-office-agent={agent.name} className={`work-desk desk-${index + 1}${movingAgentNames.has(agent.name) ? " work-desk-agent-moving" : ""}`} key={agent.name} onClick={() => setSelectedAgentName(agent.name)} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`}><span className="monitor">{index % 2 === 0 ? "▥" : "⌘"}</span><span className="keyboard"/><Cat agent={agent}/><b className="desk-agent-name">{agent.name}</b></button>)}
                 </div><span className="plant plant-work">♣</span><span className="plant plant-work-2">♣</span></div>
-              <div className="room game-room"><div className="room-label"><span>GAME ROOM</span><small>{agentsInRoom("game").length} di game room</small></div><div className="arcade arcade-one"><small>ARCADE</small><b>✦</b><i>● ●</i></div><div className="arcade arcade-two"><small>ARCADE</small><b>♫</b><i>● ●</i></div><div className="beanbag bean-one"/><div className="beanbag bean-two"/><div className="game-tv"/>{agentsInRoom("game").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
-              <div className="room studio-room"><div className="room-label"><span>CREATIVE STUDIO</span><small>{agentsInRoom("studio").length ? "Mochi sedang berkarya" : "Studio siap digunakan"}</small></div><div className="design-board"><span>◉</span><span>▧</span><span>▤</span></div><div className="studio-table"/>{agentsInRoom("studio").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
+              <div className="room game-room"><div className="room-label"><span>GAME ROOM</span><small>{agentsInRoom("game").length} di game room</small></div><div className="arcade arcade-one"><small>ARCADE</small><b>✦</b><i>● ●</i></div><div className="arcade arcade-two"><small>ARCADE</small><b>♫</b><i>● ●</i></div><div className="beanbag bean-one"/><div className="beanbag bean-two"/><div className="game-tv"/>{agentsInRoom("game").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
+              <div className="room studio-room"><div className="room-label"><span>CREATIVE STUDIO</span><small>{agentsInRoom("studio").length ? "Mochi sedang berkarya" : "Studio siap digunakan"}</small></div><div className="design-board"><span>◉</span><span>▧</span><span>▤</span></div><div className="studio-table"/>{agentsInRoom("studio").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
               <div className="hallway"><span>HALLWAY</span><i>↔</i><b>· · · · · · · · · · ·</b></div>
               <div className="room gym-room"><div className="room-label"><span>GYM</span></div><div className="treadmill">◉━━━━</div><div className="weights">●━●</div></div>
-              <div className="room qa-room"><div className="room-label"><span>QA LAB</span><small>{agentsInRoom("qa").length ? "Chiko sedang review" : "Test bench"}</small></div><div className="test-screen">✓　×　!</div><span className="lab-tools">⌕　⚙　▤</span>{agentsInRoom("qa").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
-              <div className="room ops-room"><div className="room-label"><span>OPS ROOM</span><small>{agentsInRoom("ops").length ? "Neko memantau" : "Siaga"}</small></div><div className="server-rack"><i/><i/><i/></div><div className="server-rack"><i/><i/><i/></div>{agentsInRoom("ops").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} centered onSelect={setSelectedAgentName}/>)}</div>
-              <div className="room focus-room"><div className="room-label"><span>FOCUS ROOM</span><small>{agentsInRoom("focus").length ? "Quiet zone sedang dipakai" : "Quiet zone"}</small></div><div className="focus-lamp">◉</div><div className="focus-chair"/><div className="focus-desk"/>{agentsInRoom("focus").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName}/>)}</div>
+              <div className="room qa-room"><div className="room-label"><span>QA LAB</span><small>{agentsInRoom("qa").length ? "Chiko sedang review" : "Test bench"}</small></div><div className="test-screen">✓　×　!</div><span className="lab-tools">⌕　⚙　▤</span>{agentsInRoom("qa").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
+              <div className="room ops-room"><div className="room-label"><span>OPS ROOM</span><small>{agentsInRoom("ops").length ? "Neko memantau" : "Siaga"}</small></div><div className="server-rack"><i/><i/><i/></div><div className="server-rack"><i/><i/><i/></div>{agentsInRoom("ops").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} centered onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
+              <div className="room focus-room"><div className="room-label"><span>FOCUS ROOM</span><small>{agentsInRoom("focus").length ? "Quiet zone sedang dipakai" : "Quiet zone"}</small></div><div className="focus-lamp">◉</div><div className="focus-chair"/><div className="focus-desk"/>{agentsInRoom("focus").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
             </section>
+            {officeWalkers.length > 0 && <div className="office-walkers" aria-hidden="true">{officeWalkers.map((walker) => <div className="office-walker" key={walker.id} style={{ left: walker.left, top: walker.top, "--hall-start-x": `${walker.hallStartX}px`, "--hall-start-y": `${walker.hallStartY}px`, "--hall-end-x": `${walker.hallEndX}px`, "--hall-end-y": `${walker.hallEndY}px`, "--walk-end-x": `${walker.endX}px`, "--walk-end-y": `${walker.endY}px` } as CSSProperties} onAnimationEnd={() => finishOfficeWalk(walker.id)}><span className={`cat cat-${walker.color} cat-small`}><span>{walker.cat}</span></span><small>{walker.name}</small></div>)}</div>}
 
             <aside className="agent-panel"><div className="panel-title"><div><h3>Agent aktif</h3><p>{activeAgentCount} dari {agentCards.length} agent aktif</p></div></div><div className="selected-agent"><Cat agent={selected}/><div><b>{selected.name}</b><small>{selected.role}</small><span className="status-pill"><i/> {selected.status}</span><small className="agent-room-location" aria-live="polite">⌖ {selectedRoomLabel}</small></div></div><div className="current-task"><small>SEDANG DIKERJAKAN</small><b>{selected.activity}</b><div className="task-meta"><span>{selected.currentProject ?? activeProject?.name ?? "Belum ada project"}</span><span>·</span><span>Status diperbarui otomatis</span></div></div><button type="button" className="button button-secondary full-button" onClick={() => setActiveNav("Agents")}>Lihat profil agen　→</button><div className="panel-divider"/><div className="activity-title"><h3>Aktivitas terbaru</h3><button type="button" onClick={() => setActiveNav("Agents")}>Semua agent</button></div><div className="activity-list">{agentCards.filter((agent) => ["WORKING", "REVIEWING"].includes(agent.backendStatus ?? "")).length ? agentCards.filter((agent) => ["WORKING", "REVIEWING"].includes(agent.backendStatus ?? "")).slice(0, 3).map((agent) => <div className="activity-item" key={agent.name}><span className={`activity-avatar ${agent.color}`}>{agent.name[0]}</span><p><b>{agent.name}</b> {agent.activity}<small>{agent.status}</small></p></div>) : <p className="empty-tasks">Semua agent sedang tersedia.</p>}</div><button type="button" className="view-log" onClick={() => setActiveNav("Tasks")}>Lihat timeline tugas　→</button></aside>
           </div>
