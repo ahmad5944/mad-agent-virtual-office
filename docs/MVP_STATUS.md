@@ -4,7 +4,7 @@
 
 **Cakupan fitur MVP lokal: 100% terimplementasi pada source. Production build dan smoke check runtime lokal lulus.** Ini memverifikasi jalur dasar aplikasi, bukan alur agent end-to-end dengan provider AI atau kesiapan untuk visi produk penuh.
 
-Estimasi progres saat ini: **MVP lokal 100% di source, sekitar 75% terverifikasi end-to-end, dan visi produk lengkap sekitar 40%**. Persentase visi adalah perkiraan berdasarkan backlog di bawah, bukan metrik otomatis; integrasi provider, multi-user, dan hardening operasional masih membatasi cakupannya.
+Estimasi progres saat ini: **MVP lokal 100% di source, sekitar 75% terverifikasi end-to-end, dan visi produk lengkap sekitar 42%**. Persentase visi adalah perkiraan berdasarkan backlog di bawah, bukan metrik otomatis; integrasi provider, multi-user, dan hardening operasional masih membatasi cakupannya.
 
 MVP berarti aplikasi lokal untuk satu pemilik dengan banyak project: pemilik memasukkan path repository, menulis brief terstruktur, meninjau rencana agent, menyetujui perubahan, meninjau worktree/diff, melihat hasil dan laporan, serta memantau status agent melalui dashboard dan virtual office 2D.
 
@@ -40,6 +40,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Docker Desktop, PostgreSQL, dan Redis berhasil dinyalakan; health API kembali `ok` dengan database dan Redis `ok`.
 - Dashboard `/`, Settings API, Projects, Agents, Tasks, Reports, dan Deliverables: **HTTP 200**. Simpan/baca ulang endpoint-model Settings diuji tanpa key nyata; status provider tetap `not_configured`.
 - Panggilan AI provider belum dilakukan karena tidak ada key valid yang disimpan. Jangan gunakan kembali key yang pernah ditempel di chat; rotasi terlebih dahulu.
+- Status dan lokasi agent virtual kini mengikuti agent yang benar-benar ditugaskan ke task aktif. Agent lain tidak lagi ikut terlihat bekerja pada task yang sama; panel agent menampilkan ruang aktifnya. API `/agents` serta dashboard kembali lulus smoke check setelah restart.
 
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
 
@@ -51,7 +52,7 @@ Settings menyediakan form untuk menyimpan endpoint, model, serta API key langsun
 2. **Keamanan operasional:** autentikasi dan otorisasi API, penyimpanan secret yang aman, audit trail, batas akses filesystem/repository, backup/restore, serta konfigurasi aman untuk akses jaringan.
 3. **Eksekusi QA terkendali:** kebijakan command/test yang dapat ditinjau per repository dan runner terisolasi dengan batas waktu, resource, dan akses jaringan.
 4. **Reliabilitas worker:** recovery lintas proses/instance, koordinasi Redis, pencegahan job ganda, dan pembersihan worktree yang dapat dipulihkan.
-5. **Virtual office interaktif:** animasi berjalan dan aktivitas yang mengikuti event task nyata, interaksi karakter, ruang meeting, preferensi gerak, aksesibilitas, dan layout responsif.
+5. **Virtual office interaktif:** denah, ruang, animasi status, lokasi agent aktif, dan keterkaitan assignment task tersedia; transisi perpindahan antar-ruang yang lebih halus, interaksi karakter, preferensi gerak, aksesibilitas menyeluruh, dan layout responsif masih tersisa.
 6. **Integrasi kerja:** GitHub/Git provider, Teams, notifikasi eksternal, webhook, dan status CI/deployment.
 7. **Biaya dan operasional:** harga per provider/model, anggaran dan quota, metrik performa agent, deployment, monitoring, serta prosedur rollback.
 
