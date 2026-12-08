@@ -4,6 +4,8 @@
 
 **Cakupan fitur MVP lokal: 100% terimplementasi pada source. Production build dan smoke check runtime lokal lulus.** Ini memverifikasi jalur dasar aplikasi, bukan alur agent end-to-end dengan provider AI atau kesiapan untuk visi produk penuh.
 
+Estimasi progres saat ini: **MVP lokal 100% di source, sekitar 75% terverifikasi end-to-end, dan visi produk lengkap sekitar 40%**. Persentase visi adalah perkiraan berdasarkan backlog di bawah, bukan metrik otomatis; integrasi provider, multi-user, dan hardening operasional masih membatasi cakupannya.
+
 MVP berarti aplikasi lokal untuk satu pemilik dengan banyak project: pemilik memasukkan path repository, menulis brief terstruktur, meninjau rencana agent, menyetujui perubahan, meninjau worktree/diff, melihat hasil dan laporan, serta memantau status agent melalui dashboard dan virtual office 2D.
 
 ## Cakupan MVP lokal
@@ -19,7 +21,7 @@ MVP berarti aplikasi lokal untuk satu pemilik dengan banyak project: pemilik mem
 | Recovery startup | Tersedia | Task aktif terputus dipindahkan ke BLOCKED; task QUEUED tanpa job diantrikan ulang. |
 | Deliverables dan laporan | Tersedia | Hasil dapat dicari dan membuka task terkait; laporan dan CSV mengikuti project aktif/seluruh workspace serta rentang tanggal pembuatan task; token dirinci per agent dan project bila provider mengirim usage. |
 | Virtual Office 2D | Tersedia | Denah dan agent kucing mencerminkan status yang tersimpan. |
-| Settings lokal | Tersedia | Health dependency, konfigurasi provider tersanitasi, dan uji koneksi provider. |
+| Settings lokal | Tersedia | Health dependency, konfigurasi provider, penyimpanan key hanya di backend `.env`, dan uji koneksi provider. Endpoint simpan menolak koneksi non-loopback. |
 
 ## Hasil verifikasi lokal
 
@@ -31,7 +33,17 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Filter laporan dengan tanggal valid: **HTTP 200**; tanggal tidak valid: **HTTP 400**.
 - Brief smoke-check tersimpan dan masuk antrean; worker memindahkannya ke `BLOCKED` karena `OPENAI_API_KEY` belum dikonfigurasi. Task sementara sudah dibersihkan kembali.
 
+### Pembaruan 8 Desember 2026
+
+- Form Settings AI menyimpan endpoint/model dan key lokal ke `backend/.env`; API key tidak dikembalikan pada respons settings. Endpoint perubahan dibatasi ke koneksi loopback.
+- `npm run build`: **lulus** setelah cache Next.js lokal yang rusak dibersihkan.
+- Docker Desktop, PostgreSQL, dan Redis berhasil dinyalakan; health API kembali `ok` dengan database dan Redis `ok`.
+- Dashboard `/`, Settings API, Projects, Agents, Tasks, Reports, dan Deliverables: **HTTP 200**. Simpan/baca ulang endpoint-model Settings diuji tanpa key nyata; status provider tetap `not_configured`.
+- Panggilan AI provider belum dilakukan karena tidak ada key valid yang disimpan. Jangan gunakan kembali key yang pernah ditempel di chat; rotasi terlebih dahulu.
+
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
+
+Settings menyediakan form untuk menyimpan endpoint, model, serta API key langsung ke backend `.env`; key kosong mempertahankan key yang sudah tersimpan. Nilai key tidak dikembalikan ke frontend. Uji provider tetap perlu dilakukan dengan key valid yang tidak pernah dibagikan melalui chat.
 
 ## Backlog visi virtual office lengkap
 
