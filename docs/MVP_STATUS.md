@@ -4,7 +4,7 @@
 
 **Cakupan fitur MVP lokal: 100% terimplementasi pada source. Production build dan smoke check runtime lokal lulus.** Ini memverifikasi jalur dasar aplikasi, bukan alur agent end-to-end dengan provider AI atau kesiapan untuk visi produk penuh.
 
-Estimasi progres saat ini: **MVP lokal 100% di source, sekitar 75% terverifikasi end-to-end, dan visi produk lengkap sekitar 44%**. Persentase visi adalah perkiraan berdasarkan backlog di bawah, bukan metrik otomatis; integrasi provider, multi-user, dan hardening operasional masih membatasi cakupannya.
+Estimasi progres saat ini: **MVP lokal 100% di source, sekitar 75% terverifikasi end-to-end, dan visi produk lengkap sekitar 46%**. Persentase visi adalah perkiraan berdasarkan backlog di bawah, bukan metrik otomatis; integrasi provider, multi-user, dan hardening operasional masih membatasi cakupannya.
 
 MVP berarti aplikasi lokal untuk satu pemilik dengan banyak project: pemilik memasukkan path repository, menulis brief terstruktur, meninjau rencana agent, menyetujui perubahan, meninjau worktree/diff, melihat hasil dan laporan, serta memantau status agent melalui dashboard dan virtual office 2D.
 
@@ -43,6 +43,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Status dan lokasi agent virtual kini mengikuti agent yang benar-benar ditugaskan ke task aktif. Agent lain tidak lagi ikut terlihat bekerja pada task yang sama; panel agent menampilkan ruang aktifnya. API `/agents` serta dashboard kembali lulus smoke check setelah restart.
 - Perpindahan agent ke ruang tujuan mendapat animasi masuk singkat. Settings menambahkan pilihan untuk mengurangi animasi yang disimpan lokal; preferensi reduced-motion sistem operasi tetap berlaku.
 - Perpindahan agent antar-ruang kini dianimasikan dari posisi sebelumnya, melewati koridor hallway, lalu menuju posisi ruang tujuan. Agent tujuan disembunyikan sementara agar karakter tidak terlihat ganda; gerak ini berhenti saat preferensi reduced-motion aktif.
+- Task yang menunggu persetujuan kini memetakan agent pemilik keputusan ke status WAITING: Momo untuk rencana, Mochi untuk brief desain, dan Kiki untuk review implementasi. Lokasi ruang mengikuti role; feed virtual office ikut menampilkan keputusan yang menunggu.
 
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
 
