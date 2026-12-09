@@ -95,3 +95,5 @@ button,input{font:inherit}button{cursor:pointer}
 .task-blocked-reason>b{display:block;margin-bottom:4px;font-size:9px;color:#a64f45}
 .task-blocked-reason>p{display:-webkit-box;margin:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
 .task-blocked-reason>small{display:block;margin-top:5px;color:#92756f;font-size:8px}
+.task-blocked-reason>button{margin-top:7px;padding:4px 7px;border:1px solid #e2c4bd;border-radius:5px;background:#fff;color:#9f5148;font-size:8px;font-weight:700;cursor:pointer}
+.task-blocked-reason>button:hover,.task-blocked-reason>button:focus-visible{background:#fff0eb;outline:2px solid #e8c5be;outline-offset:1px}

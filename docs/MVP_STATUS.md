@@ -49,6 +49,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Memilih notifikasi kini mencari task berdasarkan ID unik dan statusnya, sehingga judul yang sama tidak membuka task lain secara keliru.
 - Dropdown notifikasi memiliki tautan ke daftar lengkap task actionable dengan filter khusus, termasuk task BLOCKED.
 - Task BLOCKED menampilkan alasan terakhir yang tersimpan (termasuk pemulihan setelah restart dan antrean Redis) langsung di kartu task, serta tetap menyediakan timeline untuk konteks.
+- Untuk penyebab terkait provider/key atau repository/worktree, kartu BLOCKED memberi jalan pintas ke Settings AI atau pengaturan Projects.
 - Jika pengiriman ulang gagal karena Redis tidak tersedia, task kembali BLOCKED dengan alasan kegagalan baru di timeline/kartu, sehingga tidak menyisakan pesan blokir lama yang menyesatkan.
 - Transisi retry memakai klaim status atomik; klik berulang hanya dapat mendaftarkan satu retry untuk task yang sama. Pemulihan kegagalan antrean pada task baru, retry, atau approval hanya mengembalikan status jika task belum berubah sejak percobaan antrean dimulai.
 
