@@ -69,6 +69,7 @@ export class TasksService {
     const statusFilter: Prisma.TaskWhereInput["status"] = status === "ACTIVE"
       ? { in: ["QUEUED", "PLANNING", "IN_PROGRESS"] }
       : status === "WAITING" ? { in: ["WAITING_APPROVAL", "REVIEW"] }
+        : status === "ACTIONABLE" ? { in: ["WAITING_APPROVAL", "REVIEW", "BLOCKED"] }
         : exactStatus ? exactStatus : undefined;
     const where: Prisma.TaskWhereInput = {
       projectId: { in: projectIds },
