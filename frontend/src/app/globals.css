@@ -97,3 +97,4 @@ button,input{font:inherit}button{cursor:pointer}
 .task-blocked-reason>small{display:block;margin-top:5px;color:#92756f;font-size:8px}
 .task-blocked-reason>button{margin-top:7px;padding:4px 7px;border:1px solid #e2c4bd;border-radius:5px;background:#fff;color:#9f5148;font-size:8px;font-weight:700;cursor:pointer}
 .task-blocked-reason>button:hover,.task-blocked-reason>button:focus-visible{background:#fff0eb;outline:2px solid #e8c5be;outline-offset:1px}
+.room-agent-selected .cat{filter:drop-shadow(0 0 5px #7965c8)}.room-agent-selected small{background:#6552a0;outline:1px solid #fff}.room-agent:focus-visible,.work-desk:focus-visible{outline:3px solid #715ab4;outline-offset:2px;z-index:6}.work-desk-selected{border-color:#715ab4;box-shadow:0 0 0 3px #7965c148,0 3px #a47a5e}

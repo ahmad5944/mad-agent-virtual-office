@@ -2,7 +2,7 @@
 
 import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-type Agent = { name: string; role: string; cat: string; color: string; activity: string; status: string; backendStatus?: string; currentProject?: string; approvalAction?: string | null };
+type Agent = { name: string; role: string; cat: string; color: string; activity: string; status: string; backendStatus?: string; currentProject?: string; approvalAction?: string | null; selected?: boolean };
 type OfficeAgentPosition = { left: number; top: number; room: string };
 type OfficeWalker = OfficeAgentPosition & { id: string; name: string; cat: string; color: string; hallStartX: number; hallStartY: number; hallEndX: number; hallEndY: number; endX: number; endY: number };
 type AgentRecord = { id: string; name: string; role: string; status: string; approvalAction?: string | null; currentTask: { id: string; title: string; status: string; project: { name: string } } | null };
@@ -83,7 +83,7 @@ function agentRoomLabel(room: string) {
 }
 
 function RoomAgent({ agent, onSelect, index = 0, centered = false, walking = false }: { agent: Agent; onSelect: (name: string) => void; index?: number; centered?: boolean; walking?: boolean }) {
-  return <button type="button" data-office-agent={agent.name} className={`room-agent room-agent-${agent.name.toLowerCase()}`} style={{ left: centered ? "50%" : `${8 + index * 27}%`, bottom: "2px", transform: centered ? "translateX(-50%)" : undefined, visibility: walking ? "hidden" : undefined }} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`} title={`${agent.name} · ${agent.status}`} onClick={() => onSelect(agent.name)}><Cat agent={agent} small/><small>{agent.name}</small></button>;
+  return <button type="button" data-office-agent={agent.name} className={`room-agent room-agent-${agent.name.toLowerCase()}${agent.selected ? " room-agent-selected" : ""}`} style={{ left: centered ? "50%" : `${8 + index * 27}%`, bottom: "2px", transform: centered ? "translateX(-50%)" : undefined, visibility: walking ? "hidden" : undefined }} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}${agent.selected ? ". Dipilih" : ". Pilih agent"}`} aria-pressed={agent.selected} title={`${agent.name} · ${agent.status}${agent.selected ? " · Dipilih" : ""}`} onClick={() => onSelect(agent.name)}><Cat agent={agent} small/><small>{agent.name}</small></button>;
 }
 
 function getWorkPlan(events?: TaskEvent[]) {
@@ -612,7 +612,7 @@ export default function Home() {
       : currentTask
         ? `${taskActivity[record?.id ?? ""] ?? (currentTask.status === "PLANNING" ? "Menyusun rencana" : currentTask.status === "REVIEW" ? "Menunggu review hasil" : "Mengerjakan")}: ${currentTask.title}`
       : status === "AVAILABLE" ? "Siap menerima tugas" : status === "PAUSED" ? "Aktivitas dijeda" : status === "CONNECTING" ? "Menunggu koneksi backend" : "Memperbarui status pekerjaan";
-    return { ...agent, status: statusLabel[status] ?? status, backendStatus: status, activity, currentProject: currentTask?.project.name, approvalAction: record?.approvalAction };
+    return { ...agent, status: statusLabel[status] ?? status, backendStatus: status, activity, currentProject: currentTask?.project.name, approvalAction: record?.approvalAction, selected: selectedAgentName === agent.name };
   });
   const selected = agentCards.find((agent) => agent.name === selectedAgentName) ?? agentCards[2];
   const selectedRoomLabel = agentRoomLabel(getAgentRoom(selected, agentCards.indexOf(selected)));
@@ -931,7 +931,7 @@ export default function Home() {
               <div className="room kitchen-room"><div className="room-label"><span>KITCHEN &amp; LOUNGE</span><small>{agentsInRoom("lounge").length} sedang istirahat</small></div><div className="kitchen-counter"><span>☕</span><span>◉</span><span>▤</span><span>◌</span></div><div className="lounge-sofa"><i/><i/><i/></div><div className="coffee-table">☕<br/><small>COFFEE</small></div><span className="plant plant-kitchen">♣</span>{agentsInRoom("lounge").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
               <div className="room restroom-room"><div className="room-label"><span>RESTROOMS</span></div><div className="stall"><b>♟</b><small>01</small></div><div className="stall"><b>♙</b><small>02</small></div></div>
               <div className="room work-room"><div className="room-label"><span>OPEN WORK AREA</span><small>{agentsInRoom("work").length} di workstation</small></div><div className="desk-grid">
-                {agentsInRoom("work").map((agent, index) => <button data-office-agent={agent.name} className={`work-desk desk-${index + 1}${movingAgentNames.has(agent.name) ? " work-desk-agent-moving" : ""}`} key={agent.name} onClick={() => setSelectedAgentName(agent.name)} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}`}><span className="monitor">{index % 2 === 0 ? "▥" : "⌘"}</span><span className="keyboard"/><Cat agent={agent}/><b className="desk-agent-name">{agent.name}</b></button>)}
+                {agentsInRoom("work").map((agent, index) => <button type="button" data-office-agent={agent.name} className={`work-desk desk-${index + 1}${movingAgentNames.has(agent.name) ? " work-desk-agent-moving" : ""}${agent.selected ? " work-desk-selected" : ""}`} key={agent.name} onClick={() => setSelectedAgentName(agent.name)} aria-label={`${agent.name}, ${agent.status}. ${agent.activity}${agent.selected ? ". Dipilih" : ". Pilih agent"}`} aria-pressed={agent.selected}><span className="monitor">{index % 2 === 0 ? "▥" : "⌘"}</span><span className="keyboard"/><Cat agent={agent}/><b className="desk-agent-name">{agent.name}</b></button>)}
                 </div><span className="plant plant-work">♣</span><span className="plant plant-work-2">♣</span></div>
               <div className="room game-room"><div className="room-label"><span>GAME ROOM</span><small>{agentsInRoom("game").length} di game room</small></div><div className="arcade arcade-one"><small>ARCADE</small><b>✦</b><i>● ●</i></div><div className="arcade arcade-two"><small>ARCADE</small><b>♫</b><i>● ●</i></div><div className="beanbag bean-one"/><div className="beanbag bean-two"/><div className="game-tv"/>{agentsInRoom("game").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
               <div className="room studio-room"><div className="room-label"><span>CREATIVE STUDIO</span><small>{agentsInRoom("studio").length ? "Mochi sedang berkarya" : "Studio siap digunakan"}</small></div><div className="design-board"><span>◉</span><span>▧</span><span>▤</span></div><div className="studio-table"/>{agentsInRoom("studio").map((agent, index) => <RoomAgent key={agent.name} agent={agent} index={index} onSelect={setSelectedAgentName} walking={movingAgentNames.has(agent.name)}/>)}</div>
