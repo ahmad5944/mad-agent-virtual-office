@@ -30,6 +30,31 @@ export class TasksService {
     });
   }
 
+  async actionable(projectId?: string) {
+    const projects = await this.prisma.project.findMany({
+      where: { workspace: { slug: "ahmad-workspace" }, ...(projectId ? { id: projectId } : {}) },
+      select: { id: true },
+    });
+    const where: Prisma.TaskWhereInput = {
+      projectId: { in: projects.map((project) => project.id) },
+      status: { in: ["WAITING_APPROVAL", "REVIEW", "BLOCKED"] },
+    };
+    const [total, data] = await Promise.all([
+      this.prisma.task.count({ where }),
+      this.prisma.task.findMany({
+        where,
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        take: 50,
+        include: {
+          project: { select: { id: true, name: true } },
+          events: { where: { type: { not: "AI_USAGE_RECORDED" } }, orderBy: { createdAt: "desc" }, take: 20 },
+          approvals: { orderBy: { createdAt: "desc" }, take: 3 },
+        },
+      }),
+    ]);
+    return { data, total };
+  }
+
   async search(input: { projectId?: string; query?: string; status?: string; page?: string; pageSize?: string }) {
     const page = Math.max(1, Math.min(100_000, Number.parseInt(input.page ?? "1", 10) || 1));
     const pageSize = Math.max(1, Math.min(50, Number.parseInt(input.pageSize ?? "20", 10) || 20));

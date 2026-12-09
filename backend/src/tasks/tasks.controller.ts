@@ -18,6 +18,11 @@ export class TasksController {
     return this.tasks.search({ projectId, query, status, page, pageSize });
   }
 
+  @Get("actionable")
+  actionable(@Query("projectId") projectId?: string) {
+    return this.tasks.actionable(projectId);
+  }
+
   @Get()
   list() {
     return this.tasks.list();

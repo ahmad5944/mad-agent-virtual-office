@@ -23,6 +23,7 @@ type AgentUsageSummary = { agentId: string; calls: number; reportedCalls: number
 type UsageTotals = { calls: number; reportedCalls: number; promptTokens: number; completionTokens: number; totalTokens: number };
 type ReportSummary = { total: number; byStatus: Record<string, number>; projects: { id: string; name: string; status: string; total: number; byStatus: Record<string, number>; aiUsage?: UsageTotals }[]; aiUsage?: UsageTotals & { byAgent: AgentUsageSummary[] }; generatedAt: string };
 type TaskSearchResponse = { data: TaskRecord[]; total: number; page: number; pageSize: number; pageCount: number };
+type ActionableTasksResponse = { data: TaskRecord[]; total: number };
 type DeliverablesResponse = { data: DeliverableRecord[]; total: number; page: number; pageSize: number; pageCount: number };
 type AISettingsRecord = { providerConfigured: boolean; planning: { model: string; baseUrl: string }; implementation: { model: string; baseUrl: string }; keyName: string; localOnly: boolean };
 type HealthRecord = { status: "ok" | "degraded"; dependencies: { database: "ok" | "unavailable"; redis: "ok" | "unavailable" }; checkedAt: string };
@@ -233,7 +234,7 @@ function TaskList({ tasks, onOpen, onRetry, onCancel, onDecision, emptyMessage }
   })}</div>;
 }
 
-function NotificationCenter({ tasks, projectId, onOpenTask }: { tasks: TaskRecord[]; projectId: string; onOpenTask: (task: TaskRecord) => void }) {
+function NotificationCenter({ tasks, total, projectId, onOpenTask }: { tasks: TaskRecord[]; total: number; projectId: string; onOpenTask: (task: TaskRecord) => void }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const notifications = tasks
@@ -256,12 +257,12 @@ function NotificationCenter({ tasks, projectId, onOpenTask }: { tasks: TaskRecor
   }, [open]);
 
   return <div className="notification-menu" ref={rootRef}>
-    <button type="button" className="icon-button" aria-label={`Notifikasi: ${notifications.length} task perlu tindakan`} aria-expanded={open} aria-controls="notification-panel" title={`${notifications.length} task perlu tindakan`} onClick={() => setOpen((value) => !value)}>♧{notifications.length > 0 && <span className="notification-badge">{notifications.length > 99 ? "99+" : notifications.length}</span>}</button>
-    {open && <section className="notification-panel" id="notification-panel" aria-label="Task yang perlu tindakan"><header><div><b>Perlu tindakan</b><small>{notifications.length} task · {projectId ? "project aktif" : "semua project"}</small></div><button type="button" onClick={() => setOpen(false)} aria-label="Tutup notifikasi">×</button></header>{notifications.length ? <div className="notification-list">{notifications.slice(0, 8).map((task) => {
+    <button type="button" className="icon-button" aria-label={`Notifikasi: ${total} task perlu tindakan`} aria-expanded={open} aria-controls="notification-panel" title={`${total} task perlu tindakan`} onClick={() => setOpen((value) => !value)}>♧{total > 0 && <span className="notification-badge">{total > 99 ? "99+" : total}</span>}</button>
+    {open && <section className="notification-panel" id="notification-panel" aria-label="Task yang perlu tindakan"><header><div><b>Perlu tindakan</b><small>{total} task · {projectId ? "project aktif" : "semua project"}</small></div><button type="button" onClick={() => setOpen(false)} aria-label="Tutup notifikasi">×</button></header>{notifications.length ? <div className="notification-list">{notifications.slice(0, 8).map((task) => {
       const blockedReason = task.status === "BLOCKED" ? [...(task.events ?? [])].reverse().find((event) => event.type === "TASK_BLOCKED")?.message : undefined;
       const title = task.status === "BLOCKED" ? "Terblokir · perlu ditinjau" : taskStatusLabel(task.status, task.approvals);
       return <button className="notification-item" type="button" key={task.id} onClick={() => { setOpen(false); onOpenTask(task); }}><span className={`notification-item-icon${task.status === "BLOCKED" ? " notification-item-blocked" : ""}`}>{task.status === "BLOCKED" ? "!" : "◷"}</span><span className="notification-item-copy"><b>{task.title}</b><small>{task.project?.name ?? "Project"} · {title}</small>{blockedReason && <small className="notification-reason">{blockedReason}</small>}</span><span className="notification-arrow">›</span></button>;
-    })}</div> : <p className="notification-empty">Tidak ada task yang menunggu keputusan atau terblokir.</p>}{notifications.length > 8 && <small className="notification-more">Menampilkan 8 dari {notifications.length} task.</small>}</section>}
+    })}</div> : <p className="notification-empty">Tidak ada task yang menunggu keputusan atau terblokir.</p>}{total > notifications.length && <small className="notification-more">Menampilkan {notifications.length} dari {total} task.</small>}</section>}
   </div>;
 }
 
@@ -280,6 +281,8 @@ export default function Home() {
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [notificationTasks, setNotificationTasks] = useState<TaskRecord[]>([]);
+  const [notificationTotal, setNotificationTotal] = useState(0);
   const [deliverables, setDeliverables] = useState<DeliverableRecord[]>([]);
   const [deliverablesPage, setDeliverablesPage] = useState(1);
   const [deliverablesPageCount, setDeliverablesPageCount] = useState(0);
@@ -441,6 +444,30 @@ export default function Home() {
     const reportTimer = window.setInterval(loadReportSummary, 15000);
     return () => { window.clearInterval(taskTimer); window.clearInterval(agentTimer); window.clearInterval(reportTimer); };
   }, [activeNav]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const loadActionableTasks = () => {
+      const query = new URLSearchParams();
+      if (activeProjectId) query.set("projectId", activeProjectId);
+      const suffix = query.toString();
+      fetch(`${API_URL}/tasks/actionable${suffix ? `?${suffix}` : ""}`, { signal: controller.signal })
+        .then((response) => response.ok ? response.json() as Promise<ActionableTasksResponse> : Promise.reject(new Error("Notifikasi tidak dapat dimuat.")))
+        .then((result) => {
+          if (!cancelled) {
+            setNotificationTasks(result.data);
+            setNotificationTotal(result.total);
+          }
+        })
+        .catch((error) => { if (error instanceof Error && error.name === "AbortError") return; });
+    };
+    loadActionableTasks();
+    const timer = window.setInterval(() => {
+      if (!cancelled && document.visibilityState === "visible") loadActionableTasks();
+    }, 15000);
+    return () => { cancelled = true; controller.abort(); window.clearInterval(timer); };
+  }, [activeProjectId]);
 
   useEffect(() => {
     if (!projects.length) return;
@@ -853,7 +880,7 @@ export default function Home() {
       </aside>
 
       <main className="main-area">
-        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> {activeProject?.name ?? "Semua project"} <span>/</span> <b>{activeNav}</b></div><div className="top-actions"><span className="connection"><i /> API {taskApiReady ? "tersambung" : "belum tersambung"}</span><NotificationCenter tasks={tasks} projectId={activeProjectId} onOpenTask={openNotificationTask} /><div className="top-avatar">AD</div></div></header>
+        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> {activeProject?.name ?? "Semua project"} <span>/</span> <b>{activeNav}</b></div><div className="top-actions"><span className="connection"><i /> API {taskApiReady ? "tersambung" : "belum tersambung"}</span><NotificationCenter tasks={notificationTasks} total={notificationTotal} projectId={activeProjectId} onOpenTask={openNotificationTask} /><div className="top-avatar">AD</div></div></header>
         <div className={`page-content${activeNav === "Virtual Office" ? "" : " page-content-other"}`}>
           {activeNav !== "Virtual Office" && <section className="workspace-view">
             <div className="page-heading"><div><div className="eyebrow">MAD VIRTUAL INTELLEGENT <span>·</span> WORKSPACE</div><h1>{activeNav}</h1><p>{pageDescriptions[activeNav] ?? "Pantau workspace Anda."}</p></div><div className="heading-actions">{activeNav === "Tasks" && <button className="button button-primary" onClick={() => { setActiveNav("Virtual Office"); window.setTimeout(() => document.getElementById("task-input")?.focus(), 0); }}>＋ Tugas baru</button>}{activeNav === "Settings" && <button type="button" className="button button-secondary" onClick={() => setSettingsRefresh((current) => current + 1)} disabled={settingsLoading}>{settingsLoading ? "Memeriksa…" : "↻ Periksa layanan"}</button>}</div></div>
