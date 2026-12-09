@@ -156,8 +156,14 @@ export class TasksService {
       || latestApproval?.action === "APPROVE_WORK_PLAN" && latestApproval.status === "APPROVED" && planNeedsDesign;
     const retryAgentId = retryDesign ? "mochi" : resumeExecution ? "kiki" : null;
     const retryMessage = retryDesign ? "Brief desain Mochi dikirim ulang ke antrean." : resumeExecution ? "Eksekusi Kiki dikirim ulang ke antrean." : "Tugas dikirim ulang ke antrean Momo.";
-    await this.prisma.task.update({ where: { id: task.id }, data: { status: retryStatus, assignedAgentId: retryAgentId } });
-    await this.prisma.taskEvent.create({ data: { taskId: task.id, type: "TASK_REQUEUED", message: retryMessage } });
+    await this.prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.task.updateMany({
+        where: { id: task.id, status: "BLOCKED" },
+        data: { status: retryStatus, assignedAgentId: retryAgentId },
+      });
+      if (!claimed.count) throw new BadRequestException("Status tugas sudah berubah. Muat ulang daftar sebelum mencoba lagi.");
+      await transaction.taskEvent.create({ data: { taskId: task.id, type: "TASK_REQUEUED", message: retryMessage } });
+    });
     try {
       const targetQueue = jobName === "execute-task" ? this.executionQueue : this.agentQueue;
       await targetQueue.add(jobName, { taskId: task.id }, {
@@ -168,11 +174,13 @@ export class TasksService {
         removeOnFail: { age: 604800 },
       });
     } catch {
-      await this.prisma.task.update({ where: { id: task.id }, data: { status: "BLOCKED", assignedAgentId: null } });
-      if (retryAgentId) await this.prisma.agent.updateMany({ where: { id: retryAgentId }, data: { status: "AVAILABLE" } });
-      await this.prisma.taskEvent.create({
-        data: { taskId: task.id, type: "TASK_BLOCKED", message: "Pengiriman ulang gagal karena antrean Redis tidak tersedia. Pastikan Redis sehat, lalu kirim ulang task ini." },
-      });
+      const reverted = await this.prisma.task.updateMany({ where: { id: task.id, status: retryStatus }, data: { status: "BLOCKED", assignedAgentId: null } });
+      if (reverted.count) {
+        if (retryAgentId) await this.prisma.agent.updateMany({ where: { id: retryAgentId }, data: { status: "AVAILABLE" } });
+        await this.prisma.taskEvent.create({
+          data: { taskId: task.id, type: "TASK_BLOCKED", message: "Pengiriman ulang gagal karena antrean Redis tidak tersedia. Pastikan Redis sehat, lalu kirim ulang task ini." },
+        });
+      }
       throw new ServiceUnavailableException("Redis belum tersedia. Tugas belum dapat dikirim ulang.");
     }
     return { id: task.id, status: retryStatus };
