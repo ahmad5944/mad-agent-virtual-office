@@ -91,3 +91,7 @@ button,input{font:inherit}button{cursor:pointer}
 @media(max-width:600px){.notification-panel{position:fixed;right:12px;top:54px;width:min(370px,calc(100vw - 24px))}}
 .notification-view-all{display:block;width:100%;margin-top:7px;padding:10px 7px;border:0;border-top:1px solid var(--line);background:transparent;color:#66549b;text-align:left;font-size:10px;font-weight:700;cursor:pointer}
 .notification-view-all:hover,.notification-view-all:focus-visible{color:#493679;background:#f8f6fb;outline:none}
+.task-blocked-reason{margin:0 4px 10px 34px;padding:9px 10px;border:1px solid #efc8bf;border-radius:7px;background:#fff7f4;color:#78443d}
+.task-blocked-reason>b{display:block;margin-bottom:4px;font-size:9px;color:#a64f45}
+.task-blocked-reason>p{display:-webkit-box;margin:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+.task-blocked-reason>small{display:block;margin-top:5px;color:#92756f;font-size:8px}
