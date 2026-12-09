@@ -131,8 +131,8 @@ export class TasksService {
         removeOnFail: { age: 604800 },
       });
     } catch {
-      await this.prisma.task.update({ where: { id: task.id }, data: { status: "BLOCKED" } });
-      await this.prisma.taskEvent.create({ data: { taskId: task.id, type: "QUEUE_UNAVAILABLE", message: "Tugas tersimpan, tetapi Redis belum tersedia sehingga belum masuk antrean." } });
+      const blocked = await this.prisma.task.updateMany({ where: { id: task.id, status: "QUEUED", updatedAt: task.updatedAt }, data: { status: "BLOCKED" } });
+      if (blocked.count) await this.prisma.taskEvent.create({ data: { taskId: task.id, type: "QUEUE_UNAVAILABLE", message: "Tugas tersimpan, tetapi Redis belum tersedia sehingga belum masuk antrean." } });
       throw new ServiceUnavailableException({ message: "Brief tersimpan, tetapi antrean Redis belum tersedia.", taskId: task.id });
     }
 
@@ -156,10 +156,11 @@ export class TasksService {
       || latestApproval?.action === "APPROVE_WORK_PLAN" && latestApproval.status === "APPROVED" && planNeedsDesign;
     const retryAgentId = retryDesign ? "mochi" : resumeExecution ? "kiki" : null;
     const retryMessage = retryDesign ? "Brief desain Mochi dikirim ulang ke antrean." : resumeExecution ? "Eksekusi Kiki dikirim ulang ke antrean." : "Tugas dikirim ulang ke antrean Momo.";
+    const retryClaimedAt = new Date();
     await this.prisma.$transaction(async (transaction) => {
       const claimed = await transaction.task.updateMany({
         where: { id: task.id, status: "BLOCKED" },
-        data: { status: retryStatus, assignedAgentId: retryAgentId },
+        data: { status: retryStatus, assignedAgentId: retryAgentId, updatedAt: retryClaimedAt },
       });
       if (!claimed.count) throw new BadRequestException("Status tugas sudah berubah. Muat ulang daftar sebelum mencoba lagi.");
       await transaction.taskEvent.create({ data: { taskId: task.id, type: "TASK_REQUEUED", message: retryMessage } });
@@ -174,7 +175,7 @@ export class TasksService {
         removeOnFail: { age: 604800 },
       });
     } catch {
-      const reverted = await this.prisma.task.updateMany({ where: { id: task.id, status: retryStatus }, data: { status: "BLOCKED", assignedAgentId: null } });
+      const reverted = await this.prisma.task.updateMany({ where: { id: task.id, status: retryStatus, updatedAt: retryClaimedAt }, data: { status: "BLOCKED", assignedAgentId: null } });
       if (reverted.count) {
         if (retryAgentId) await this.prisma.agent.updateMany({ where: { id: retryAgentId }, data: { status: "AVAILABLE" } });
         await this.prisma.taskEvent.create({
@@ -247,12 +248,14 @@ export class TasksService {
       : designReview
         ? (approved ? "Brief desain Mochi disetujui. Kiki mulai mengerjakan implementasi." : `Catatan revisi brief desain Mochi: ${revisionNote}`)
         : (approved ? "Rencana kerja Momo disetujui. Kiki mulai mengerjakan perubahan pada branch terisolasi." : `Catatan revisi rencana: ${revisionNote}`);
+    const decisionUpdatedAt = new Date();
     await this.prisma.$transaction(async (transaction) => {
       const taskChange = await transaction.task.updateMany({
         where: { id: taskId, status: implementationReview ? "REVIEW" : "WAITING_APPROVAL" },
         data: {
           status: nextStatus,
           assignedAgentId: implementationReview && !approved ? "kiki" : null,
+          updatedAt: decisionUpdatedAt,
           ...(!approved ? { brief: `${approval.task.brief}\n\nCatatan ${implementationReview ? "perubahan implementasi" : designReview ? "revisi desain" : "revisi rencana"} dari pengguna:\n${revisionNote}` } : {}),
         },
       });
@@ -281,9 +284,11 @@ export class TasksService {
           removeOnFail: { age: 604800 },
         });
       } catch {
-        await this.prisma.task.update({ where: { id: taskId }, data: { status: "BLOCKED", assignedAgentId: null } });
-        if (jobName === "execute-task") await this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
-        await this.prisma.taskEvent.create({ data: { taskId, type: "QUEUE_UNAVAILABLE", message: "Keputusan tersimpan, tetapi Redis belum tersedia sehingga agen belum dapat melanjutkan." } });
+        const blocked = await this.prisma.task.updateMany({ where: { id: taskId, status: nextStatus, updatedAt: decisionUpdatedAt }, data: { status: "BLOCKED", assignedAgentId: null } });
+        if (blocked.count) {
+          if (jobName === "execute-task") await this.prisma.agent.updateMany({ where: { id: "kiki" }, data: { status: "AVAILABLE" } });
+          await this.prisma.taskEvent.create({ data: { taskId, type: "QUEUE_UNAVAILABLE", message: "Keputusan tersimpan, tetapi Redis belum tersedia sehingga agen belum dapat melanjutkan." } });
+        }
         throw new ServiceUnavailableException("Keputusan tersimpan, tetapi Redis belum tersedia.");
       }
     }
