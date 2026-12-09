@@ -233,6 +233,38 @@ function TaskList({ tasks, onOpen, onRetry, onCancel, onDecision, emptyMessage }
   })}</div>;
 }
 
+function NotificationCenter({ tasks, projectId, onOpenTask }: { tasks: TaskRecord[]; projectId: string; onOpenTask: (task: TaskRecord) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const notifications = tasks
+    .filter((task) => !projectId || task.project?.id === projectId)
+    .filter((task) => ["WAITING_APPROVAL", "REVIEW", "BLOCKED"].includes(task.status))
+    .sort((left, right) => new Date(right.updatedAt ?? right.createdAt).getTime() - new Date(left.updatedAt ?? left.createdAt).getTime());
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return <div className="notification-menu" ref={rootRef}>
+    <button type="button" className="icon-button" aria-label={`Notifikasi: ${notifications.length} task perlu tindakan`} aria-expanded={open} aria-controls="notification-panel" title={`${notifications.length} task perlu tindakan`} onClick={() => setOpen((value) => !value)}>♧{notifications.length > 0 && <span className="notification-badge">{notifications.length > 99 ? "99+" : notifications.length}</span>}</button>
+    {open && <section className="notification-panel" id="notification-panel" aria-label="Task yang perlu tindakan"><header><div><b>Perlu tindakan</b><small>{notifications.length} task · {projectId ? "project aktif" : "semua project"}</small></div><button type="button" onClick={() => setOpen(false)} aria-label="Tutup notifikasi">×</button></header>{notifications.length ? <div className="notification-list">{notifications.slice(0, 8).map((task) => {
+      const blockedReason = task.status === "BLOCKED" ? [...(task.events ?? [])].reverse().find((event) => event.type === "TASK_BLOCKED")?.message : undefined;
+      const title = task.status === "BLOCKED" ? "Terblokir · perlu ditinjau" : taskStatusLabel(task.status, task.approvals);
+      return <button className="notification-item" type="button" key={task.id} onClick={() => { setOpen(false); onOpenTask(task); }}><span className={`notification-item-icon${task.status === "BLOCKED" ? " notification-item-blocked" : ""}`}>{task.status === "BLOCKED" ? "!" : "◷"}</span><span className="notification-item-copy"><b>{task.title}</b><small>{task.project?.name ?? "Project"} · {title}</small>{blockedReason && <small className="notification-reason">{blockedReason}</small>}</span><span className="notification-arrow">›</span></button>;
+    })}</div> : <p className="notification-empty">Tidak ada task yang menunggu keputusan atau terblokir.</p>}{notifications.length > 8 && <small className="notification-more">Menampilkan 8 dari {notifications.length} task.</small>}</section>}
+  </div>;
+}
+
 export default function Home() {
   const [activeNav, setActiveNav] = useState("Virtual Office");
   const [selectedAgentName, setSelectedAgentName] = useState("Piko");
@@ -734,6 +766,14 @@ export default function Home() {
     setActiveNav("Tasks");
   }
 
+  function openNotificationTask(task: TaskRecord) {
+    setActiveProjectId(task.project?.id ?? "");
+    setTaskSearch(task.title);
+    setTaskFilter(task.status === "BLOCKED" ? "BLOCKED" : "WAITING");
+    setTaskPage(1);
+    setActiveNav("Tasks");
+  }
+
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (projectName.trim().length < 2 || creatingProject) return;
@@ -813,7 +853,7 @@ export default function Home() {
       </aside>
 
       <main className="main-area">
-        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> {activeProject?.name ?? "Semua project"} <span>/</span> <b>{activeNav}</b></div><div className="top-actions"><span className="connection"><i /> API {taskApiReady ? "tersambung" : "belum tersambung"}</span><button className="icon-button" aria-label={`Notifikasi: ${pendingCount} keputusan menunggu`} title={`${pendingCount} keputusan menunggu`} onClick={() => { setActiveNav("Tasks"); setTaskFilter("WAITING"); setTaskPage(1); }}>♧{pendingCount > 0 && <span className="notification-badge">{pendingCount > 99 ? "99+" : pendingCount}</span>}</button><div className="top-avatar">AD</div></div></header>
+        <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> {activeProject?.name ?? "Semua project"} <span>/</span> <b>{activeNav}</b></div><div className="top-actions"><span className="connection"><i /> API {taskApiReady ? "tersambung" : "belum tersambung"}</span><NotificationCenter tasks={tasks} projectId={activeProjectId} onOpenTask={openNotificationTask} /><div className="top-avatar">AD</div></div></header>
         <div className={`page-content${activeNav === "Virtual Office" ? "" : " page-content-other"}`}>
           {activeNav !== "Virtual Office" && <section className="workspace-view">
             <div className="page-heading"><div><div className="eyebrow">MAD VIRTUAL INTELLEGENT <span>·</span> WORKSPACE</div><h1>{activeNav}</h1><p>{pageDescriptions[activeNav] ?? "Pantau workspace Anda."}</p></div><div className="heading-actions">{activeNav === "Tasks" && <button className="button button-primary" onClick={() => { setActiveNav("Virtual Office"); window.setTimeout(() => document.getElementById("task-input")?.focus(), 0); }}>＋ Tugas baru</button>}{activeNav === "Settings" && <button type="button" className="button button-secondary" onClick={() => setSettingsRefresh((current) => current + 1)} disabled={settingsLoading}>{settingsLoading ? "Memeriksa…" : "↻ Periksa layanan"}</button>}</div></div>

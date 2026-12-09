@@ -44,6 +44,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Perpindahan agent ke ruang tujuan mendapat animasi masuk singkat. Settings menambahkan pilihan untuk mengurangi animasi yang disimpan lokal; preferensi reduced-motion sistem operasi tetap berlaku.
 - Perpindahan agent antar-ruang kini dianimasikan dari posisi sebelumnya, melewati koridor hallway, lalu menuju posisi ruang tujuan. Agent tujuan disembunyikan sementara agar karakter tidak terlihat ganda; gerak ini berhenti saat preferensi reduced-motion aktif.
 - Task yang menunggu persetujuan kini memetakan agent pemilik keputusan ke status WAITING: Momo untuk rencana, Mochi untuk brief desain, dan Kiki untuk review implementasi. Lokasi ruang mengikuti role; feed virtual office ikut menampilkan keputusan yang menunggu.
+- Topbar menyediakan pusat notifikasi untuk task yang menunggu persetujuan/review atau terblokir. Daftar mengikuti project aktif, menampilkan alasan BLOCKED bila tersedia, dan membuka task terkait dengan filter yang sesuai.
 
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
 
