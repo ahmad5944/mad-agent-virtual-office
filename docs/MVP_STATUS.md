@@ -46,6 +46,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Task yang menunggu persetujuan kini memetakan agent pemilik keputusan ke status WAITING: Momo untuk rencana, Mochi untuk brief desain, dan Kiki untuk review implementasi. Lokasi ruang mengikuti role; feed virtual office ikut menampilkan keputusan yang menunggu.
 - Topbar menyediakan pusat notifikasi untuk task yang menunggu persetujuan/review atau terblokir. Daftar mengikuti project aktif, menampilkan alasan BLOCKED bila tersedia, dan membuka task terkait dengan filter yang sesuai.
 - Notifikasi kini memakai endpoint actionable tersendiri yang menghitung semua task relevan tanpa terpotong batas 50 item daftar tugas. Isi dan jumlah notifikasi diperbarui berkala serta difilter berdasarkan project aktif.
+- Memilih notifikasi kini mencari task berdasarkan ID unik dan statusnya, sehingga judul yang sama tidak membuka task lain secara keliru.
 
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
 

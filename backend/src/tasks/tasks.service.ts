@@ -55,7 +55,7 @@ export class TasksService {
     return { data, total };
   }
 
-  async search(input: { projectId?: string; query?: string; status?: string; page?: string; pageSize?: string }) {
+  async search(input: { projectId?: string; query?: string; status?: string; taskId?: string; page?: string; pageSize?: string }) {
     const page = Math.max(1, Math.min(100_000, Number.parseInt(input.page ?? "1", 10) || 1));
     const pageSize = Math.max(1, Math.min(50, Number.parseInt(input.pageSize ?? "20", 10) || 20));
     const projects = await this.prisma.project.findMany({
@@ -72,6 +72,7 @@ export class TasksService {
         : exactStatus ? exactStatus : undefined;
     const where: Prisma.TaskWhereInput = {
       projectId: { in: projectIds },
+      ...(input.taskId ? { id: input.taskId } : {}),
       ...(query ? { OR: [{ title: { contains: query, mode: "insensitive" } }, { brief: { contains: query, mode: "insensitive" } }] } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
     };

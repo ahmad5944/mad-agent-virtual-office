@@ -12,10 +12,11 @@ export class TasksController {
     @Query("projectId") projectId?: string,
     @Query("q") query?: string,
     @Query("status") status?: string,
+    @Query("taskId") taskId?: string,
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
   ) {
-    return this.tasks.search({ projectId, query, status, page, pageSize });
+    return this.tasks.search({ projectId, query, status, taskId, page, pageSize });
   }
 
   @Get("actionable")
