@@ -170,6 +170,9 @@ export class TasksService {
     } catch {
       await this.prisma.task.update({ where: { id: task.id }, data: { status: "BLOCKED", assignedAgentId: null } });
       if (retryAgentId) await this.prisma.agent.updateMany({ where: { id: retryAgentId }, data: { status: "AVAILABLE" } });
+      await this.prisma.taskEvent.create({
+        data: { taskId: task.id, type: "TASK_BLOCKED", message: "Pengiriman ulang gagal karena antrean Redis tidak tersedia. Pastikan Redis sehat, lalu kirim ulang task ini." },
+      });
       throw new ServiceUnavailableException("Redis belum tersedia. Tugas belum dapat dikirim ulang.");
     }
     return { id: task.id, status: retryStatus };

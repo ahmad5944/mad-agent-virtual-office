@@ -49,6 +49,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Memilih notifikasi kini mencari task berdasarkan ID unik dan statusnya, sehingga judul yang sama tidak membuka task lain secara keliru.
 - Dropdown notifikasi memiliki tautan ke daftar lengkap task actionable dengan filter khusus, termasuk task BLOCKED.
 - Task BLOCKED menampilkan alasan terakhir yang tersimpan (termasuk pemulihan setelah restart dan antrean Redis) langsung di kartu task, serta tetap menyediakan timeline untuk konteks.
+- Jika pengiriman ulang gagal karena Redis tidak tersedia, task kembali BLOCKED dengan alasan kegagalan baru di timeline/kartu, sehingga tidak menyisakan pesan blokir lama yang menyesatkan.
 
 **Belum diverifikasi:** panggilan provider AI, alur lengkap approval sampai implementasi/worktree/diff/QA, pemulihan setelah restart, pembatalan saat worker aktif, dan klik dialog folder Windows. Isi `backend/.env` dengan key provider untuk melanjutkan uji agent end-to-end; jangan masukkan key ke frontend atau Git.
 
