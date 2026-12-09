@@ -33,7 +33,7 @@ Verifikasi dijalankan dari folder final `backend/` dan `frontend/` dengan Postgr
 - Filter laporan dengan tanggal valid: **HTTP 200**; tanggal tidak valid: **HTTP 400**.
 - Brief smoke-check tersimpan dan masuk antrean; worker memindahkannya ke `BLOCKED` karena `OPENAI_API_KEY` belum dikonfigurasi. Task sementara sudah dibersihkan kembali.
 
-### Pembaruan 8 Desember 2026
+### Pembaruan 8–9 Desember 2026
 
 - Form Settings AI menyimpan endpoint/model dan key lokal ke `backend/.env`; API key tidak dikembalikan pada respons settings. Endpoint perubahan dibatasi ke koneksi loopback.
 - `npm run build`: **lulus** setelah cache Next.js lokal yang rusak dibersihkan.
